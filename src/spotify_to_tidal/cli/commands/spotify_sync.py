@@ -1,0 +1,69 @@
+"""Spotify → Tidal sync (default ``spotify_to_tidal`` flow)."""
+
+from __future__ import annotations
+
+import logging
+import sys
+
+from ...providers.spotify import open_spotify_session
+from ...providers.tidal import get_tidal_playlists_by_name, open_tidal_session
+from ...services import spotify_sync_service as _svc
+
+__all__ = ["run_spotify_sync"]
+
+log = logging.getLogger(__name__)
+
+
+def run_spotify_sync(ctx) -> None:
+    """Dispatch the user's sync request based on the CLI flags."""
+    args = ctx.args
+    config = ctx.config
+
+    if not config.spotify:
+        sys.exit(
+            "config.yml does not contain a 'spotify' section. "
+            "Copy example_config.yml and fill in your credentials."
+        )
+
+    log.info("Opening Spotify session")
+    spotify_session = open_spotify_session(config.spotify)
+    log.info("Opening Tidal session")
+    tidal_session = open_tidal_session()
+    if not tidal_session.check_login():
+        sys.exit("Could not connect to Tidal")
+
+    sync_favorites = False
+
+    if args.uri:
+        # explicit playlist URI overrides everything else
+        spotify_playlist = spotify_session.playlist(args.uri)
+        tidal_playlists = get_tidal_playlists_by_name(tidal_session)
+        pair = _svc.pick_tidal_playlist_for_spotify_playlist(
+            spotify_playlist, tidal_playlists
+        )
+        _svc.sync_playlists_wrapper(spotify_session, tidal_session, [pair], config)
+        sync_favorites = args.sync_favorites is True
+
+    elif args.sync_favorites:
+        sync_favorites = True
+
+    elif config.sync_playlists:
+        _svc.sync_playlists_wrapper(
+            spotify_session,
+            tidal_session,
+            _svc.get_playlists_from_config(spotify_session, tidal_session, config),
+            config,
+        )
+        sync_favorites = args.sync_favorites is None and config.sync_favorites_default
+
+    else:
+        _svc.sync_playlists_wrapper(
+            spotify_session,
+            tidal_session,
+            _svc.get_user_playlist_mappings(spotify_session, tidal_session, config),
+            config,
+        )
+        sync_favorites = args.sync_favorites is None and config.sync_favorites_default
+
+    if sync_favorites:
+        _svc.sync_favorites_wrapper(spotify_session, tidal_session, config)

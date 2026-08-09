@@ -1,0 +1,33 @@
+spotify:
+  client_id: your_client_id
+  client_secret: your_client_secret
+  username: your_spotify_username
+  redirect_uri: http://127.0.0.1:8888/callback
+  open_browser: True   # set to False on headless servers
+
+# Optional: only sync these specific playlists
+#sync_playlists:
+#  - spotify_id: 1ABCDEqsABCD6EaABCDa0a
+#    tidal_id:   a0b1234-0a1b-012a-abcd-a1b234c5d6d7
+
+# Optional: skip these playlists when syncing everything
+#excluded_playlists:
+#  - spotify:playlist:1ABCDEqsABCD6EaABCDa0a
+
+# Default behaviour for syncing favorites when no CLI flag is given.
+#   true  → favorites sync by default (overridden by any CLI flag)
+#   false → favorites only sync when --sync-favorites is passed
+sync_favorites_default: true
+
+# Tidal search tuning
+#   higher = faster searches but more chance of HTTP 429
+#   lower  = slower but safer
+max_concurrency: 10
+rate_limit: 10
+
+# Optional: YouTube Music settings (only needed for the --ytmusic-* flows)
+#ytmusic:
+#  headers_file: .ytmusic_headers.json   # or oauth.json after OAuth setup
+#  user: 123456789                       # brand-account user id (optional)
+#  client_id:     ""                     # Google OAuth Client ID
+#  client_secret: ""                     # Google OAuth Client Secret

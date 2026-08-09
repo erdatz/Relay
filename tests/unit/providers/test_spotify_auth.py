@@ -1,0 +1,61 @@
+"""Tests for :mod:`spotify_to_tidal.providers.spotify.auth`."""
+
+import pytest
+import spotipy
+
+from spotify_to_tidal.providers.spotify.auth import (
+    SPOTIFY_SCOPES,
+    open_spotify_session,
+)
+
+
+def test_open_spotify_session_builds_client_with_oauth(mocker):
+    mock_oauth = mocker.patch(
+        "spotify_to_tidal.providers.spotify.auth.spotipy.SpotifyOAuth", autospec=True
+    )
+    mock_spotify = mocker.patch(
+        "spotify_to_tidal.providers.spotify.auth.spotipy.Spotify", autospec=True
+    )
+
+    mock_oauth.return_value.get_access_token.return_value = "mock_access_token"
+
+    config = {
+        "username": "test_user",
+        "client_id": "id",
+        "client_secret": "secret",
+        "redirect_uri": "http://127.0.0.1/",
+        "open_browser": True,
+    }
+    session = open_spotify_session(config)
+
+    mock_oauth.assert_called_once_with(
+        username="test_user",
+        scope=SPOTIFY_SCOPES,
+        client_id="id",
+        client_secret="secret",
+        redirect_uri="http://127.0.0.1/",
+        requests_timeout=2,
+        open_browser=True,
+    )
+    mock_spotify.assert_called_once_with(oauth_manager=mock_oauth.return_value)
+    assert session is mock_spotify.return_value
+
+
+def test_open_spotify_session_exits_on_oauth_error(mocker):
+    mock_oauth = mocker.patch(
+        "spotify_to_tidal.providers.spotify.auth.spotipy.SpotifyOAuth", autospec=True
+    )
+    mock_oauth.return_value.get_access_token.side_effect = (
+        spotipy.SpotifyOauthError("mock")
+    )
+    mock_exit = mocker.patch("sys.exit")
+
+    open_spotify_session(
+        {
+            "username": "test_user",
+            "client_id": "id",
+            "client_secret": "secret",
+            "redirect_uri": "http://127.0.0.1/",
+        }
+    )
+    mock_exit.assert_called_once()

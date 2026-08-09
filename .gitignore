@@ -1,0 +1,46 @@
+# Local config / cache / sessions
+config.yml
+config.yaml
+.cache*
+.session*.yml
+.ytmusic_headers.json
+oauth.json
+ytmusic_progress.json
+
+# Generated outputs
+songs not found*.txt
+ytmusic_match_*.csv
+*.log
+
+# Python build
+__pycache__/
+*.py[cod]
+*$py.class
+build/
+dist/
+eggs/
+.eggs/
+sdist/
+wheels/
+*.egg-info/
+.installed.cfg
+*.egg
+
+# Environments
+.env
+.venv
+.venv_unix
+env/
+venv/
+
+# Caches / tooling artifacts
+.pytest_cache/
+graphify-out/
+
+# Type checking / IDEs
+.mypy_cache/
+.dmypy.json
+dmypy.json
+.vscode/
+.idea/
+node_modules/

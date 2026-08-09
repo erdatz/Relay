@@ -1,0 +1,106 @@
+"""Patches around quirks of ``tidalapi`` (etag races, silent skips, etc.)."""
+
+from __future__ import annotations
+
+import time
+from typing import List
+
+import tidalapi
+from tqdm import tqdm
+
+__all__ = [
+    "remove_indices_from_playlist",
+    "safe_reparse",
+    "clear_tidal_playlist",
+    "add_multiple_tracks_to_playlist",
+]
+
+
+def remove_indices_from_playlist(
+    playlist: tidalapi.UserPlaylist, indices: List[int]
+) -> None:
+    """DELETE the given indices in a single Tidal API call (uses ``If-None-Match``)."""
+    headers = {"If-None-Match": playlist._etag}
+    index_string = ",".join(map(str, indices))
+    playlist.request.request(
+        "DELETE",
+        (playlist._base_url + "/items/%s") % (playlist.id, index_string),
+        headers=headers,
+    )
+
+
+def safe_reparse(playlist: tidalapi.UserPlaylist, retries: int = 5) -> bool:
+    """Try to reparse the playlist with exponential backoff. Returns success."""
+    for attempt in range(retries):
+        try:
+            playlist._reparse()
+            return True
+        except Exception:  # noqa: BLE001
+            time.sleep(2 ** attempt)
+    return False
+
+
+def clear_tidal_playlist(
+    playlist: tidalapi.UserPlaylist, chunk_size: int = 20
+) -> None:
+    """Wipe every track from a Tidal playlist (used before a full rewrite)."""
+    if not safe_reparse(playlist):
+        print(
+            "Warning: could not reparse Tidal playlist before clearing, "
+            "skipping clear."
+        )
+        return
+
+    total = playlist.num_tracks
+    with tqdm(desc="Erasing existing tracks from Tidal playlist", total=total) as progress:
+        while playlist.num_tracks > 0:
+            indices = list(range(min(playlist.num_tracks, chunk_size)))
+            for _attempt in range(3):
+                try:
+                    remove_indices_from_playlist(playlist, indices)
+                    break
+                except Exception:  # noqa: BLE001
+                    chunk_size = max(1, chunk_size // 2)
+                    indices = list(range(min(playlist.num_tracks, chunk_size)))
+                    time.sleep(1)
+            if not safe_reparse(playlist):
+                print(
+                    "Warning: could not reparse playlist after deletion, "
+                    "aborting clear."
+                )
+                break
+            progress.update(len(indices))
+
+
+def add_multiple_tracks_to_playlist(
+    playlist: tidalapi.UserPlaylist,
+    track_ids: List[int],
+    chunk_size: int = 20,
+) -> None:
+    """Add ``track_ids`` in chunks, retrying silently-skipped tracks one by one."""
+    for offset in tqdm(
+        range(0, len(track_ids), chunk_size),
+        desc="Adding new tracks to Tidal playlist",
+    ):
+        chunk = track_ids[offset : offset + chunk_size]
+        safe_reparse(playlist)
+        try:
+            added = playlist.add(chunk)
+            if len(added) < len(chunk):
+                added_set = set(added)
+                for track_id in chunk:
+                    if track_id not in added_set:
+                        safe_reparse(playlist)
+                        try:
+                            playlist.add([track_id])
+                        except Exception:  # noqa: BLE001
+                            print(
+                                f"Skipping track that Tidal refused to add: {track_id}"
+                            )
+        except Exception:  # noqa: BLE001
+            for track_id in chunk:
+                safe_reparse(playlist)
+                try:
+                    playlist.add([track_id])
+                except Exception:  # noqa: BLE001
+                    print(f"Skipping track that Tidal refused to add: {track_id}")

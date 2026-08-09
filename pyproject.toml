@@ -1,0 +1,33 @@
+[build-system]
+requires = ["setuptools >= 61.0", "wheel"]
+build-backend = "setuptools.build_meta"
+
+[project]
+name = "spotify_to_tidal"
+version = "2.0.0"
+description = "Sync Spotify and YouTube Music to Tidal — refactored, layered architecture."
+requires-python = ">= 3.10"
+
+dependencies = [
+  "spotipy~=2.24",
+  "tidalapi~=0.8.10",
+  "ytmusicapi~=1.0",
+  "pyyaml~=6.0",
+  "tqdm~=4.64",
+  "sqlalchemy~=2.0",
+  "requests~=2.31",
+]
+
+[project.optional-dependencies]
+dev = [
+  "pytest~=8.0",
+  "pytest-mock~=3.8",
+]
+
+[tool.setuptools.packages.find]
+where = ["src"]
+include = ["spotify_to_tidal*"]
+
+[project.scripts]
+spotify_to_tidal = "spotify_to_tidal.cli.app:main"
+spotify_to_tidal_reimport = "spotify_to_tidal.scripts.reimport_not_found:main"

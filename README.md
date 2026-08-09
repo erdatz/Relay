@@ -1,0 +1,138 @@
+# spotify_to_tidal — refactored
+
+CLI tool to sync music between **Spotify**, **YouTube Music** and **Tidal**. Built for large libraries — ISRC fast-path, fuzzy matching, retry/rate-limit handling, parallel processing.
+
+---
+
+## Requirements
+
+- **Python ≥ 3.10**
+- A [Spotify Developer](https://developer.spotify.com/dashboard/applications) app (client ID + secret)
+- A Tidal account (free or premium)
+
+---
+
+## Quick start
+
+```bash
+# 1. Clone
+git clone <repo>
+cd spotify_to_tidal-refactored
+
+# 2. Create venv + install
+python -m venv .venv
+
+# Windows:  .venv\Scripts\Activate.ps1
+# Linux/Mac: source .venv/bin/activate
+
+pip install --upgrade pip
+pip install -e .
+
+# 3. Configure
+cp example_config.yml config.yml    # Windows: copy example_config.yml config.yml
+# Edit config.yml with your Spotify credentials
+
+# 4. Run
+spotify_to_tidal --help
+```
+
+> **Windows note:** if `python` isn't on PATH, use `py -3 -m venv .venv` instead.
+
+---
+
+## Configuration
+
+Edit `config.yml` and fill in your Spotify credentials from the [Developer Dashboard](https://developer.spotify.com/dashboard/applications):
+
+| Field | Description |
+|---|---|
+| `client_id` | Spotify app client ID |
+| `client_secret` | Spotify app client secret |
+| `redirect_uri` | Default `http://127.0.0.1:8888/callback` works for local use |
+| `open_browser` | Set to `False` on headless servers |
+
+Optional settings: `sync_playlists` (sync only specific playlists), `excluded_playlists`, `sync_favorites_default`, `max_concurrency`, `rate_limit`. See `example_config.yml` for details.
+
+### YouTube Music (optional)
+
+One-time setup — pick one method:
+
+```bash
+spotify_to_tidal --ytmusic-setup     # browser headers (quick, expires ~1h)
+spotify_to_tidal --ytmusic-oauth     # Google OAuth (recommended for long sessions)
+```
+
+---
+
+## Usage
+
+Make sure the venv is active before running any command.
+
+### Spotify → Tidal
+
+```bash
+spotify_to_tidal                                    # all playlists + favorites
+spotify_to_tidal --uri <PLAYLIST_ID>                # single playlist
+spotify_to_tidal --sync-favorites                   # only favorites
+spotify_to_tidal --tidal-favorites-to-playlist "Name"  # Tidal liked → shareable playlist
+```
+
+### YouTube Music → Tidal
+
+```bash
+spotify_to_tidal --ytmusic-list                     # list playlists
+spotify_to_tidal --ytmusic-analyze <ID>             # preview matches + CSV/TXT export
+spotify_to_tidal --ytmusic-sync <ID>                # full sync (analyze + create + add)
+spotify_to_tidal --ytmusic-liked                    # sync liked songs
+```
+
+### Reimport not-found tracks
+
+```bash
+spotify_to_tidal_reimport --input "songs not found.txt" --playlist <TIDAL_PLAYLIST_ID>
+```
+
+---
+
+## Tests
+
+```bash
+pip install -e ".[dev]"
+pytest
+```
+
+Tests are split by layer (`tests/unit/domain/`, `tests/unit/providers/`, etc.) so failures point at the broken layer.
+
+---
+
+## Architecture
+
+```
+src/spotify_to_tidal/
+├── domain/         # Pure logic — no I/O, no third-party imports
+│   ├── models/     # Track, Playlist, MatchResult
+│   ├── matching/   # Text normalization, scoring
+│   └── exports/    # CSV + TXT writers
+├── providers/      # External API adapters (spotify/, tidal/, ytmusic/)
+├── services/       # Use-case orchestrators
+├── infrastructure/ # Cache, rate limiter, retry
+├── config/         # YAML loader + typed schema
+├── cli/            # argparse entry point + commands/
+└── scripts/        # Standalone tools (reimport_not_found)
+```
+
+**Dependency flow:** `domain ← providers ← services ← cli/scripts`
+
+- Adding a provider = one folder under `providers/` + one service
+- Adding a CLI command = one file under `cli/commands/`
+- Adding an export format = one writer under `domain/exports/`
+
+---
+
+## Troubleshooting
+
+| Problem | Fix |
+|---|---|
+| YT Music returns empty results | Headers expired — re-run `--ytmusic-setup` or switch to `--ytmusic-oauth` |
+| HTTP 429 from Tidal | Lower `max_concurrency` / `rate_limit` in `config.yml` |
+| `spotify_to_tidal` not found | Make sure the venv is active (`Activate.ps1` / `source .venv/bin/activate`) |
