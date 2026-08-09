@@ -90,6 +90,7 @@ const state = {
   syncElapsed: 0,
   played: false, // si la demo de sync ya se ejecutó
   cancelRequested: false, // true cuando el usuario pidió cancelar (D6)
+  lastExit: null, // último payload de sync:exit (resumen + elapsed, T-13)
   realStats: SummaryParser.createStats(), // stats parseadas del CLI real (D4)
 };
 
@@ -613,6 +614,7 @@ async function startSyncReal(route) {
     offLine();
     offExit();
     $("ring").classList.remove("is-live");
+    state.lastExit = res;
 
     const status = SummaryParser.resolveExitStatus(
       state.realStats, res, state.cancelRequested
@@ -843,20 +845,23 @@ function renderResultsDemo() {
 async function renderResultsReal() {
   const route = state.route;
   const isTt = route === "tt";
-  const { matched, total, playlists } = state.realStats;
-  const missing = total - matched;
+  const s = state.realStats;
+  const missing = s.not_found;
+  const elapsed = state.lastExit && typeof state.lastExit.elapsed === "number"
+    ? state.lastExit.elapsed
+    : 0;
 
   $("resultHeroLabel").textContent = isTt ? "favoritos en Tidal" : "pistas en Tidal";
-  $("resultBig").textContent = total ? `${matched} / ${total}` : "—";
+  $("resultBig").textContent = s.total ? `${s.matched} / ${s.total}` : "—";
 
   $("resultLabelPlaylists").textContent = isTt ? "Favoritos" : "Playlists sincronizadas";
-  $("resultPlaylists").textContent = isTt ? (total ? String(total) : "—") : String(playlists);
+  $("resultPlaylists").textContent = isTt ? (s.total ? String(s.total) : "—") : String(s.playlists);
   $("resultLabelMissing").textContent = isTt ? "Copiadas" : "No encontradas";
-  $("resultMissing").textContent = total ? String(missing) : "—";
+  $("resultMissing").textContent = s.total ? String(missing) : "—";
   $("resultMissing").classList.toggle("stat__value--warn", !isTt && missing > 0);
-  $("resultTime").textContent = "—";
+  $("resultTime").textContent = elapsed ? fmtTime(elapsed) : "—";
   $("resultLabelTime").textContent = "Tiempo total";
-  $("resultRate").textContent = "—";
+  $("resultRate").textContent = s.rate ? s.rate.toFixed(1) + "/s" : "—";
   $("resultLabelRate").textContent = isTt ? "Estado" : "Velocidad media";
 
   if (isTt) {

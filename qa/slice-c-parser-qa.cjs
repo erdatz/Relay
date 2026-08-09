@@ -84,4 +84,29 @@ assert.equal(P.resolveExitStatus(cancelledRun, { ok: true, code: 0 }, false), "c
 // Success -> "ok"
 assert.equal(P.resolveExitStatus(P.createStats(), { ok: true, code: 0 }, false), "ok");
 
+/* 6. not-found files glob (REQ-105 / T-13) ------------------------ */
+const fs = require("node:fs");
+const os = require("node:os");
+const path = require("node:path");
+const NF = require("../electron/not-found-files.js");
+
+const tmp = fs.mkdtempSync(path.join(os.tmpdir(), "slice-c-qa-"));
+try {
+  const legacy = path.join(tmp, "songs not found.txt");
+  const fresh = path.join(tmp, "songs not found - Me gusta 20260808_1200.txt");
+  const unrelated = path.join(tmp, "unrelated.txt");
+  fs.writeFileSync(legacy, "old run");
+  fs.writeFileSync(fresh, "fresh run");
+  fs.writeFileSync(unrelated, "not a match");
+  const nowMs = Date.now();
+  fs.utimesSync(fresh, new Date(nowMs), new Date(nowMs));
+  fs.utimesSync(legacy, new Date(nowMs - 60000), new Date(nowMs - 60000));
+  // mtime desc -> the timestamped per-playlist file wins (REQ-105)
+  assert.equal(path.basename(NF.latestNotFoundFile(tmp)), path.basename(fresh));
+  assert.equal(NF.latestNotFoundFile(path.join(tmp, "missing-dir")), null);
+  assert.equal(NF.listNotFoundFiles(tmp).length, 2); // unrelated.txt ignored
+} finally {
+  fs.rmSync(tmp, { recursive: true, force: true });
+}
+
 console.log("slice-c parser QA: all assertions passed");

@@ -12,6 +12,7 @@ const { app, BrowserWindow, ipcMain, shell } = require("electron");
 const { spawn } = require("child_process");
 const fs = require("fs");
 const path = require("path");
+const { latestNotFoundFile } = require("./not-found-files.js");
 
 // No añadimos dependencias extra: parseo YAML mínimo por nuestra cuenta.
 const parseConfigYml = (() => {
@@ -180,9 +181,7 @@ function envSnapshot() {
     tidalSession: sessionFileExists(),
     ytmusicOk: ytOk,
     projectRoot: PROJECT_ROOT,
-    notFoundFile: fs.existsSync(path.join(PROJECT_ROOT, "songs not found.txt"))
-      ? path.join(PROJECT_ROOT, "songs not found.txt")
-      : null,
+    notFoundFile: latestNotFoundFile(PROJECT_ROOT),
   };
 }
 
@@ -275,6 +274,8 @@ ipcMain.handle("sync:start", async (event, req) => {
 
   if (jobs.length === 0) return { ok: false, error: "No hay nada que sincronizar" };
 
+  const startedAt = Date.now();
+  const elapsedSeconds = () => Math.round((Date.now() - startedAt) / 1000);
   let lastSummary = null;
   for (const [i, args] of jobs.entries()) {
     if (jobs.length > 1) event.sender.send("sync:line", `[${i + 1}/${jobs.length}]`);
@@ -291,12 +292,18 @@ ipcMain.handle("sync:start", async (event, req) => {
         code: result.code,
         error: result.error || `El proceso terminó con código ${result.code}`,
         summary: lastSummary,
+        elapsed: elapsedSeconds(),
       });
       return { ok: false };
     }
   }
 
-  event.sender.send("sync:exit", { ok: true, code: 0, summary: lastSummary });
+  event.sender.send("sync:exit", {
+    ok: true,
+    code: 0,
+    summary: lastSummary,
+    elapsed: elapsedSeconds(),
+  });
   return { ok: true };
 });
 
@@ -320,7 +327,7 @@ ipcMain.handle("export:open", async () => {
 });
 
 ipcMain.handle("files:notFound", () => {
-  const f = envSnapshot().notFoundFile;
+  const f = latestNotFoundFile(PROJECT_ROOT);
   if (!f) return { lines: [] };
   try {
     const text = fs.readFileSync(f, "utf8");
