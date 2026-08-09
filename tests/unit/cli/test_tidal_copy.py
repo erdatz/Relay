@@ -13,7 +13,11 @@ from types import SimpleNamespace
 
 import pytest
 
-from spotify_to_tidal.cli.commands.tidal_copy import CANCEL_SENTINEL, run_tidal_copy
+from spotify_to_tidal.cli.commands.tidal_copy import (
+    CANCEL_SENTINEL,
+    cancel_requested,
+    run_tidal_copy,
+)
 
 
 def _make_ctx(
@@ -101,3 +105,114 @@ def test_copy_named_playlist_with_target_name(mocker, capsys):
     assert len(summaries) == 1
     assert summaries[0]["status"] == "ok"
     assert summaries[0]["matched"] == 12
+
+
+# --- SCN-003: missing session file fails fast --------------------------------
+def test_missing_target_session_file_fails_fast(mocker, capsys, monkeypatch, tmp_path):
+    """SCN-003: absent target session file → non-zero exit naming the file,
+    no OAuth flow (no hang)."""
+    monkeypatch.chdir(tmp_path)
+    open_mock = mocker.patch(
+        "spotify_to_tidal.cli.commands.tidal_copy.open_tidal_session"
+    )
+    missing = str(tmp_path / "target.yml")
+
+    with pytest.raises(SystemExit) as exc_info:
+        run_tidal_copy(
+            _make_ctx(
+                source_file=str(tmp_path / "source.yml"),
+                target_file=missing,
+            )
+        )
+
+    assert exc_info.value.code != 0
+    assert "target.yml" in str(exc_info.value.code)
+    assert "target.yml" in capsys.readouterr().err
+    open_mock.assert_not_called()  # fail-fast before any session/OAuth work
+
+
+def test_missing_source_session_file_fails_fast(mocker, capsys, monkeypatch, tmp_path):
+    """SCN-003 (mirror): the source file is checked first, before the target."""
+    monkeypatch.chdir(tmp_path)
+    open_mock = mocker.patch(
+        "spotify_to_tidal.cli.commands.tidal_copy.open_tidal_session"
+    )
+
+    with pytest.raises(SystemExit) as exc_info:
+        run_tidal_copy(
+            _make_ctx(
+                source_file=str(tmp_path / "source.yml"),
+                target_file=str(tmp_path / "target.yml"),
+            )
+        )
+
+    assert exc_info.value.code != 0
+    assert "source.yml" in str(exc_info.value.code)
+    open_mock.assert_not_called()
+
+
+# --- .cancel sentinel --------------------------------------------------------
+def test_cancel_sentinel_flag_reflects_file(monkeypatch, tmp_path):
+    """The sentinel callback reports the ``.cancel`` file in the cwd."""
+    monkeypatch.chdir(tmp_path)
+    assert cancel_requested() is False
+    (tmp_path / CANCEL_SENTINEL).write_text("")
+    assert cancel_requested() is True
+
+
+def test_cancel_sentinel_yields_cancelled_summary(mocker, capsys, monkeypatch, tmp_path):
+    """SCN-004: ``.cancel`` present → clean exit, status=cancelled with partial
+    stats, sentinel deleted, exactly one SUMMARY line."""
+    monkeypatch.chdir(tmp_path)
+    (tmp_path / CANCEL_SENTINEL).write_text("")
+    source = mocker.Mock()
+    target = mocker.Mock()
+    source.check_login.return_value = True
+    target.check_login.return_value = True
+    mocker.patch(
+        "spotify_to_tidal.cli.commands.tidal_copy.open_tidal_session",
+        side_effect=[source, target],
+    )
+    mocker.patch(
+        "spotify_to_tidal.cli.commands.tidal_copy.copy_tidal_playlist_between_accounts_wrapper",
+        return_value={"matched": 40, "total": 100, "not_found": 5, "cancelled": True},
+    )
+
+    run_tidal_copy(_make_ctx())  # no SystemExit → exit 0
+
+    assert not (tmp_path / CANCEL_SENTINEL).exists()  # sentinel cleaned up
+    summaries = _summary_lines(capsys)
+    assert len(summaries) == 1
+    assert summaries[0]["status"] == "cancelled"
+    assert summaries[0]["cancelled"] is True
+    assert summaries[0]["matched"] == 40
+    assert summaries[0]["total"] == 100
+    assert summaries[0]["not_found"] == 5
+
+
+# --- error summary (missing source playlist) --------------------------------
+def test_missing_source_playlist_emits_error_summary(mocker, capsys):
+    """A ValueError from the copy service becomes one error SUMMARY + exit 1."""
+    source = mocker.Mock()
+    target = mocker.Mock()
+    source.check_login.return_value = True
+    target.check_login.return_value = True
+    mocker.patch(
+        "spotify_to_tidal.cli.commands.tidal_copy.open_tidal_session",
+        side_effect=[source, target],
+    )
+    mocker.patch(
+        "spotify_to_tidal.cli.commands.tidal_copy.copy_tidal_playlist_between_accounts_wrapper",
+        side_effect=ValueError("Source playlist 'Ghost' not found"),
+    )
+
+    with pytest.raises(SystemExit) as exc_info:
+        run_tidal_copy(_make_ctx(playlist="Ghost"))
+
+    assert exc_info.value.code != 0
+    summaries = _summary_lines(capsys)
+    assert len(summaries) == 1
+    assert summaries[0]["status"] == "error"
+    assert summaries[0]["matched"] == 0
+    assert summaries[0]["total"] == 0
+    assert summaries[0]["cancelled"] is False
