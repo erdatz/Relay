@@ -1,0 +1,182 @@
+"""Tests for the YouTube Music sync command (``run_analyze_or_sync``).
+
+T-10: each CLI invocation (one YT playlist per job) emits exactly one
+``SUMMARY <json>`` line on stderr with that playlist's own stats
+(REQ-103 — the UI accumulates per job so progress never exceeds 100%).
+"""
+
+from __future__ import annotations
+
+import json
+from types import SimpleNamespace
+
+import pytest
+
+from spotify_to_tidal.cli.commands.ytmusic_sync import run_analyze_or_sync
+from spotify_to_tidal.providers.ytmusic import LIKED_SONGS_ID
+
+
+def _summary_lines(capsys) -> list[dict]:
+    err = capsys.readouterr().err
+    lines = [l for l in err.splitlines() if l.startswith("SUMMARY ")]
+    return [json.loads(l[len("SUMMARY "):]) for l in lines]
+
+
+def _make_ctx(
+    analyze=None,
+    sync=None,
+    liked=False,
+    dry=False,
+    target_name=None,
+    output_dir=".",
+):
+    return SimpleNamespace(
+        args=SimpleNamespace(
+            ytmusic_analyze=analyze,
+            ytmusic_sync=sync,
+            ytmusic_liked=liked,
+            ytmusic_target_name=target_name,
+            ytmusic_output_dir=output_dir,
+            ytmusic_dry=dry,
+        ),
+        ytmusic_headers=None,
+        ytmusic_user=None,
+        ytmusic_client_id=None,
+        ytmusic_client_secret=None,
+    )
+
+
+def _patch_env(mocker):
+    mocker.patch(
+        "spotify_to_tidal.cli.commands.ytmusic_sync.open_ytmusic_session",
+        return_value=mocker.Mock(),
+    )
+    tidal_session = mocker.Mock()
+    tidal_session.check_login.return_value = True
+    mocker.patch(
+        "spotify_to_tidal.cli.commands.ytmusic_sync.open_tidal_session",
+        return_value=tidal_session,
+    )
+    return tidal_session
+
+
+# --- sync path ---------------------------------------------------------------
+def test_sync_job_emits_per_playlist_summary(mocker, capsys):
+    """--ytmusic-sync reports the playlist's own stats as one SUMMARY line,
+    while the legacy human-readable line stays on stdout."""
+    sync_mock = mocker.patch(
+        "spotify_to_tidal.cli.commands.ytmusic_sync.sync_ytmusic_to_tidal_wrapper",
+        return_value=(
+            [{"yt_id": "m1"}],
+            [{"yt_id": "nf1"}],
+            {"total": 50, "matched": 48, "not_found": 2, "duration_seconds": 1.5},
+            SimpleNamespace(name="Dest Playlist"),
+        ),
+    )
+    _patch_env(mocker)
+
+    run_analyze_or_sync(_make_ctx(sync="PL123"))
+
+    assert sync_mock.call_args.args[2] == "PL123"
+    out = capsys.readouterr().out
+    assert "Synced to Tidal playlist 'Dest Playlist'" in out  # legacy kept
+    summaries = _summary_lines(capsys)
+    assert len(summaries) == 1
+    assert summaries[0]["status"] == "ok"
+    assert summaries[0]["matched"] == 48
+    assert summaries[0]["total"] == 50
+    assert summaries[0]["not_found"] == 2
+    assert summaries[0]["rate"] >= 0
+    assert summaries[0]["cancelled"] is False
+
+
+def test_sync_job_with_target_name_passes_it_through(mocker, capsys):
+    """--ytmusic-target-name reaches the wrapper and the summary stays one."""
+    sync_mock = mocker.patch(
+        "spotify_to_tidal.cli.commands.ytmusic_sync.sync_ytmusic_to_tidal_wrapper",
+        return_value=(
+            [],
+            [],
+            {"total": 0, "matched": 0, "not_found": 0, "duration_seconds": 0.1},
+            SimpleNamespace(name="Chill2"),
+        ),
+    )
+    _patch_env(mocker)
+
+    run_analyze_or_sync(_make_ctx(sync="PL123", target_name="Chill2"))
+
+    assert sync_mock.call_args.kwargs["target_playlist_name"] == "Chill2"
+    assert len(_summary_lines(capsys)) == 1
+
+
+# --- analyze path ------------------------------------------------------------
+def test_analyze_job_emits_single_summary(mocker, capsys):
+    """--ytmusic-analyze (dry-run) emits the same one-line contract."""
+    analyze_mock = mocker.patch(
+        "spotify_to_tidal.cli.commands.ytmusic_sync.analyze_ytmusic_against_tidal",
+        return_value=(
+            [{"yt_id": "m1"}],
+            [{"yt_id": "nf1"}, {"yt_id": "nf2"}, {"yt_id": "nf3"}],
+            {"total": 213, "matched": 210, "not_found": 3, "duration_seconds": 9.2},
+        ),
+    )
+    _patch_env(mocker)
+
+    run_analyze_or_sync(_make_ctx(analyze="PL456"))
+
+    assert analyze_mock.call_args.args[2] == "PL456"
+    summaries = _summary_lines(capsys)
+    assert len(summaries) == 1
+    assert summaries[0]["matched"] == 210
+    assert summaries[0]["total"] == 213
+    assert summaries[0]["not_found"] == 3
+
+
+def test_dry_run_forces_analyze_without_exports(mocker, capsys):
+    """--ytmusic-dry alone routes to analyze with output_dir="" (no exports)."""
+    analyze_mock = mocker.patch(
+        "spotify_to_tidal.cli.commands.ytmusic_sync.analyze_ytmusic_against_tidal",
+        return_value=(
+            [],
+            [],
+            {"total": 5, "matched": 5, "not_found": 0, "duration_seconds": 0.4},
+        ),
+    )
+    _patch_env(mocker)
+
+    run_analyze_or_sync(_make_ctx(dry=True, sync=None))
+
+    assert analyze_mock.call_args.kwargs["output_dir"] == ""
+    assert len(_summary_lines(capsys)) == 1
+
+
+# --- liked songs -------------------------------------------------------------
+def test_liked_songs_job_uses_liked_id(mocker, capsys):
+    """--ytmusic-liked resolves to the liked-songs sentinel id and emits one
+    SUMMARY (triangulation: different id source, same contract)."""
+    sync_mock = mocker.patch(
+        "spotify_to_tidal.cli.commands.ytmusic_sync.sync_ytmusic_to_tidal_wrapper",
+        return_value=(
+            [{"yt_id": "m1"}],
+            [],
+            {"total": 1, "matched": 1, "not_found": 0, "duration_seconds": 0.2},
+            SimpleNamespace(name="Me gusta"),
+        ),
+    )
+    _patch_env(mocker)
+
+    run_analyze_or_sync(_make_ctx(liked=True))
+
+    assert sync_mock.call_args.args[2] == LIKED_SONGS_ID
+    summaries = _summary_lines(capsys)
+    assert len(summaries) == 1
+    assert summaries[0]["matched"] == 1
+    assert summaries[0]["total"] == 1
+
+
+# --- regression guard --------------------------------------------------------
+def test_missing_playlist_id_still_exits(capsys):
+    """Existing fail-fast behavior is preserved: no playlist flag → exit."""
+    with pytest.raises(SystemExit) as exc_info:
+        run_analyze_or_sync(_make_ctx())
+    assert exc_info.value.code != 0
