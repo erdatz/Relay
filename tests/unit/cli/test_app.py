@@ -86,3 +86,48 @@ def test_format_sync_stats_empty():
 def test_reconfigure_streams_noop_when_not_available():
     # Just make sure it doesn't crash even when the method is unavailable.
     _reconfigure_streams()
+
+
+# --- tidal-copy flags + dispatcher (T-03) -----------------------------------
+def test_parser_tidal_copy_flags():
+    parser = _build_parser()
+    args = parser.parse_args(
+        [
+            "--tidal-copy-playlist", "Favorites",
+            "--tidal-copy-target-name", "Chill2",
+            "--tidal-copy-source-file", "s.yml",
+            "--tidal-copy-target-file", "t.yml",
+        ]
+    )
+    assert args.tidal_copy_playlist == "Favorites"
+    assert args.tidal_copy_target_name == "Chill2"
+    assert args.tidal_copy_source_file == "s.yml"
+    assert args.tidal_copy_target_file == "t.yml"
+
+
+def test_parser_tidal_copy_defaults():
+    args = _build_parser().parse_args(["--tidal-copy-playlist", "Favorites"])
+    assert args.tidal_copy_target_name is None
+    assert args.tidal_copy_source_file == ".session_source.yml"
+    assert args.tidal_copy_target_file == ".session_target.yml"
+
+
+def test_parser_tidal_copy_requires_playlist():
+    with pytest.raises(SystemExit):
+        _build_parser().parse_args(["--tidal-copy-target-name", "Chill2"])
+
+
+def test_dispatcher_routes_tidal_copy(mocker):
+    mocker.patch("spotify_to_tidal.cli.app.load_config", return_value=mocker.MagicMock())
+    mock_cmd = mocker.patch(
+        "spotify_to_tidal.cli.commands.tidal_copy.run_tidal_copy"
+    )
+    mocker.patch(
+        "sys.argv",
+        ["spotify_to_tidal", "--tidal-copy-playlist", "Favorites"],
+    )
+    main()
+    mock_cmd.assert_called_once()
+    routed = mock_cmd.call_args.args[0].args
+    assert routed.tidal_copy_playlist == "Favorites"
+    assert routed.tidal_copy_target_name is None
