@@ -75,11 +75,18 @@ function createWindow() {
   });
   mainWindow.loadFile(DESKTOP_UI);
 
-  // Modo captura para QA: --shot [archivo.png]
+  // Modo captura para QA: --shot [archivo.png] [--route tt]
   if (process.argv.includes("--shot")) {
     mainWindow.webContents.once("did-finish-load", () => {
       setTimeout(async () => {
         try {
+          // --route <ruta>: selecciona la ruta antes de capturar (QA).
+          const routeIdx = process.argv.indexOf("--route");
+          if (routeIdx >= 0 && process.argv[routeIdx + 1]) {
+            await mainWindow.webContents.executeJavaScript(
+              `selectRoute(${JSON.stringify(process.argv[routeIdx + 1])}); true;`
+            );
+          }
           const img = await mainWindow.webContents.capturePage();
           const dest = process.argv[process.argv.indexOf("--shot") + 1] || "shot-electron.png";
           fs.writeFileSync(dest, img.toPNG());
@@ -274,7 +281,11 @@ ipcMain.handle("sync:start", async (event, req) => {
       else jobs.push(["-m", "spotify_to_tidal", "--ytmusic-sync", id]);
     }
   } else if (route === "tt") {
-    jobs.push(["-m", "spotify_to_tidal", "--tidal-favorites-to-playlist", options.name]);
+    // REQ-106/D7: la ruta tt ejecuta la copia ENTRE DOS CUENTAS
+    // (--tidal-copy-playlist con .session_source.yml/.session_target.yml),
+    // no la exportación single-account de antes.
+    const source = options.source || TidalCopy.FAVORITES_SENTINEL;
+    jobs.push(TidalCopy.buildTidalCopyArgs({ source, targetName: options.targetName }));
   } else {
     return { ok: false, error: "Ruta desconocida" };
   }

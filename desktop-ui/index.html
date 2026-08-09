@@ -122,7 +122,7 @@
             </svg>
           </span>
           <span class="route-tile__name">Tidal → Tidal</span>
-          <span class="route-tile__desc">Favoritos a una playlist</span>
+          <span class="route-tile__desc">Entre dos cuentas</span>
         </button>
       </div>
 
@@ -186,6 +186,38 @@
               <button class="btn btn--secondary btn--block" id="btnConnectTidal">Conectar con Tidal</button>
             </div>
           </div>
+
+          <div class="provider-card" id="cardTidalSource" hidden>
+            <div class="provider-card__top">
+              <svg class="provider-card__logo" width="34" height="34" viewBox="0 0 34 34" aria-hidden="true">
+                <circle cx="17" cy="17" r="13" fill="none" stroke="currentColor" stroke-width="1.5" opacity="0.55"/>
+                <circle cx="17" cy="17" r="3.4" fill="currentColor"/>
+              </svg>
+              <div>
+                <h2>Tidal · Origen</h2>
+                <p class="provider-card__state" id="stateTidalSource" data-state="off">No conectado</p>
+              </div>
+            </div>
+            <div class="provider-card__foot">
+              <button class="btn btn--secondary btn--block" id="btnConnectTidalSource">Conectar cuenta origen</button>
+            </div>
+          </div>
+
+          <div class="provider-card" id="cardTidalTarget" hidden>
+            <div class="provider-card__top">
+              <svg class="provider-card__logo" width="34" height="34" viewBox="0 0 34 34" aria-hidden="true">
+                <circle cx="17" cy="17" r="13" fill="none" stroke="currentColor" stroke-width="1.5" opacity="0.55"/>
+                <circle cx="17" cy="17" r="3.4" fill="currentColor"/>
+              </svg>
+              <div>
+                <h2>Tidal · Destino</h2>
+                <p class="provider-card__state" id="stateTidalTarget" data-state="off">No conectado</p>
+              </div>
+            </div>
+            <div class="provider-card__foot">
+              <button class="btn btn--secondary btn--block" id="btnConnectTidalTarget">Conectar cuenta destino</button>
+            </div>
+          </div>
         </div>
       </div>
 
@@ -199,8 +231,18 @@
         <p class="screen__sub" id="selectSub">Selecciona las playlists que quieres copiar a Tidal. Los favoritos cuentan como una playlist.</p>
       </div>
 
+      <div class="tt-source-block" id="ttSourceBlock" hidden>
+        <label class="field-label" for="ttSourceSelect">Playlist de la cuenta origen</label>
+        <select class="field-input" id="ttSourceSelect">
+          <option value="Favorites / Tracks">Favoritos (toda tu biblioteca)</option>
+          <option value="__custom__">Otra playlist…</option>
+        </select>
+        <input class="field-input" id="ttSourceCustom" type="text" placeholder="Nombre de la playlist en la cuenta origen" hidden>
+        <p class="field-hint">Los favoritos cuentan como una playlist de la cuenta origen.</p>
+      </div>
+
       <div class="name-block" id="nameBlock" hidden>
-        <label class="field-label" for="playlistName">Nombre de la playlist</label>
+        <label class="field-label" for="playlistName">Playlist en la cuenta destino</label>
         <input class="field-input" id="playlistName" type="text" value="Mis favoritos" maxlength="60" spellcheck="false">
         <p class="field-hint" id="nameHint">Se copiarán 342 favoritos. La playlist se crea o actualiza en cada ejecución.</p>
       </div>
@@ -257,7 +299,7 @@
       </div>
 
       <div class="sync-stage">
-        <div class="ring" role="img" aria-label="Progreso de la sincronización">
+        <div class="ring" id="ring" role="img" aria-label="Progreso de la sincronización">
           <svg class="ring__svg" width="176" height="176" viewBox="0 0 176 176">
             <circle class="ring__track" cx="88" cy="88" r="78" fill="none" stroke-width="3"/>
             <circle class="ring__bar" id="ringBar" cx="88" cy="88" r="78" fill="none" stroke-width="3" stroke-linecap="round" stroke-dasharray="490.1" stroke-dashoffset="490.1"/>
@@ -362,6 +404,7 @@
 <p class="page-note" id="pageNote">Prototipo de UI. Interacción simulada con datos de ejemplo. No conecta cuentas reales.</p>
 
 <script src="summary-parser.js"></script>
+<script src="tt-copy.js"></script>
 <script src="app.js"></script>
 </body>
 </html>

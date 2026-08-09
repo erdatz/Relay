@@ -251,6 +251,17 @@ app.whenReady().then(async () => {
       results.consoleErrors.push(message);
     }
   });
+  // Colector de errores con stack (instalado en dom-ready; los errores
+  // del flujo son async, así que se capturan).
+  win.webContents.once("dom-ready", () => {
+    win.webContents.executeJavaScript("(function(){"
+      + ' window.__qaErrors = [];'
+      + ' window.addEventListener("error", function(e){'
+      + '  window.__qaErrors.push("error: " + (e.message||"") + " @ " + (e.filename||"") + ":" + (e.lineno||0)); });'
+      + ' window.addEventListener("unhandledrejection", function(e){ var r = e.reason || {};'
+      + '  window.__qaErrors.push("rejection: " + (r && r.stack || r)); });'
+      + " })();");
+  });
   try {
     await Promise.race([
       win.loadFile(path.join(PROJECT, "desktop-ui", "index.html")),
@@ -268,7 +279,7 @@ app.whenReady().then(async () => {
       + 'tidal: document.getElementById("cardTidal").hidden,'
       + 'srcVisible: !document.getElementById("cardTidalSource").hidden,'
       + 'tgtVisible: !document.getElementById("cardTidalTarget").hidden,'
-      + 'tileDesc: document.querySelector(\'.route-tile[data-route="tt"] .route-tile__desc\').textContent'
+      + 'tileDesc: document.querySelector(\\'.route-tile[data-route="tt"] .route-tile__desc\\').textContent'
       + '}; })()');
 
     await js(win, 'document.getElementById("btnConnectTidalTarget").click(); true');
@@ -283,7 +294,7 @@ app.whenReady().then(async () => {
     await js(win, 'document.getElementById("btnNext").click(); true');
     await sleep(250);
     results.dom.step2 = await js(win, '(function(){ var n = null;'
-      + ' for (var i=1;i<=4;i++){ var s = document.querySelector(\'[data-step="\'+i+\'"]\'); if (!s.hidden) n = i; }'
+      + ' for (var i=1;i<=4;i++){ var s = document.querySelector(\\'[data-step="\\'+i+\\'"]\\'); if (!s.hidden) n = i; }'
       + ' return { step: n,'
       + ' sourceBlockVisible: !document.getElementById("ttSourceBlock").hidden,'
       + ' nameBlockVisible: !document.getElementById("nameBlock").hidden,'
@@ -306,6 +317,7 @@ app.whenReady().then(async () => {
   } catch (err) {
     results.errors.push(String(err && err.stack || err));
   }
+  results.dom.qaErrors = await js(win, "(window.__qaErrors || [])").catch(() => []);
   write();
   app.exit(results.errors.length ? 2 : 0);
 });

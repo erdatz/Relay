@@ -33,11 +33,11 @@ const ROUTES = {
   },
   tt: {
     label: "Tidal → Tidal",
-    connect: ["tidal"],
-    connectSub: "Solo necesitas conectar Tidal.",
-    selectTitle: "Nombre de la playlist",
-    selectSub: "Copiará tus favoritos de Tidal a esta playlist. Se crea o actualiza en cada ejecución.",
-    syncSub: "Copiando tus favoritos",
+    connect: ["tidalSource", "tidalTarget"],
+    connectSub: "Conecta la cuenta origen y la cuenta destino de Tidal para continuar.",
+    selectTitle: "Configura la copia",
+    selectSub: "Elige qué playlist de la cuenta origen copiar a la cuenta destino. Los favoritos cuentan como una playlist.",
+    syncSub: "Copiando entre cuentas Tidal",
     step2: "Configurar",
   },
 };
@@ -76,15 +76,22 @@ const MISSING_SONGS = [
 
 const REDUCED = window.matchMedia("(prefers-reduced-motion: reduce)").matches;
 
+/* Sentinel de favoritos del CLI de copia (misma string que tt-copy.js:
+   el módulo define la verdad; esto es solo un respaldo por si carga
+   fuera de orden). */
+const TT_SOURCE_FAVORITES =
+  (window.TidalCopy && window.TidalCopy.FAVORITES_SENTINEL) || "Favorites / Tracks";
+
 /* ---------- Estado ---------- */
 const state = {
   step: 1,
   route: "st",
-  connected: { spotify: false, ytmusic: false, tidal: false },
+  connected: { spotify: false, ytmusic: false, tidal: false, tidalSource: false, tidalTarget: false },
   selected: new Set(),
   stMode: "all",
   stUri: "",
   playlistName: "Mis favoritos",
+  ttSource: TT_SOURCE_FAVORITES, // playlist de la cuenta origen (D7)
   syncTimer: null,
   syncDone: false,
   syncElapsed: 0,
@@ -144,10 +151,15 @@ function selectRoute(route) {
     tile.setAttribute("aria-checked", String(on));
   });
 
+  // Ruta tt (Tidal → Tidal): dos cuentas Tidal (origen/destino);
+  // st/yt: la tarjeta Tidal única para .session.yml.
+  const isTt = route === "tt";
   const show = (id, on) => ($(id).hidden = !on);
   show("cardSpotify", route === "st");
   show("cardYouTube", route === "yt");
-  show("cardTidal", true);
+  show("cardTidal", !isTt);
+  show("cardTidalSource", isTt);
+  show("cardTidalTarget", isTt);
 
   $("chipSpotify").hidden = route !== "st";
   $("chipYouTube").hidden = route !== "yt";
@@ -196,8 +208,13 @@ function updateDock() {
     next.hidden = false;
     next.textContent = "Continuar";
     if (state.route === "tt") {
-      next.disabled = false;
-      hint.textContent = "La playlist se crea o actualiza en cada ejecución";
+      // Origen: sentinel de favoritos por defecto; si eligió "Otra
+      // playlist…" debe escribir el nombre para poder continuar.
+      const customActive = $("ttSourceSelect").value === "__custom__";
+      next.disabled = customActive && !state.ttSource.trim();
+      hint.textContent = customActive
+        ? "Escribe el nombre de la playlist en la cuenta origen"
+        : "La playlist se crea o actualiza en la cuenta destino en cada ejecución";
     } else if (state.route === "st" && REAL) {
       const uriMode = state.stMode === "uri";
       next.disabled = uriMode && !state.stUri.trim();
@@ -232,6 +249,8 @@ const SERVICES = {
   spotify: { btn: "btnConnectSpotify", card: "cardSpotify", state: "stateSpotify", chip: "chipSpotify" },
   ytmusic: { btn: "btnConnectYouTube", card: "cardYouTube", state: "stateYouTube", chip: "chipYouTube" },
   tidal:   { btn: "btnConnectTidal",   card: "cardTidal",   state: "stateTidal",   chip: "chipTidal" },
+  tidalSource: { btn: "btnConnectTidalSource", card: "cardTidalSource", state: "stateTidalSource", chip: "chipTidal" },
+  tidalTarget: { btn: "btnConnectTidalTarget", card: "cardTidalTarget", state: "stateTidalTarget", chip: "chipTidal" },
 };
 
 function markConnected(name, label) {
@@ -275,6 +294,8 @@ function applyEnvToConnect() {
   // muestra lo que ya hay configurado.
   if (envState.spotifyOk || envState.spotifyToken) markConnected("spotify", envState.spotifyToken ? "Sesión guardada" : "Configurado");
   if (envState.tidalSession) markConnected("tidal", "Sesión guardada");
+  if (envState.tidalSource) markConnected("tidalSource", "Sesión guardada");
+  if (envState.tidalTarget) markConnected("tidalTarget", "Sesión guardada");
   if (envState.ytmusicOk) markConnected("ytmusic", "Sesión guardada");
 
   const note = $("pageNote");
@@ -282,6 +303,8 @@ function applyEnvToConnect() {
     envState.pythonOk ? "CLI OK" : "CLI no encontrado",
     envState.spotifyOk ? "config Spotify OK" : "config Spotify pendiente",
     envState.tidalSession ? "sesión Tidal OK" : "sesión Tidal pendiente",
+    envState.tidalSource ? "Tidal origen OK" : "Tidal origen pendiente",
+    envState.tidalTarget ? "Tidal destino OK" : "Tidal destino pendiente",
     envState.ytmusicOk ? "YT Music OK" : "YT Music pendiente",
   ];
   note.textContent = `App real · ${checks.join(" · ")}`;
@@ -302,7 +325,10 @@ async function realAuth(name) {
     $("dockHint").textContent = cleanLogLine(line).slice(0, 80);
   });
 
-  const res = await window.relay.authStart(name);
+  // Cuentas de la copia (tt): auth:start("tidal", {account}) para que
+  // main.js abra .session_source.yml / .session_target.yml (D7).
+  const account = name === "tidalSource" ? "source" : name === "tidalTarget" ? "target" : null;
+  const res = await window.relay.authStart(account ? "tidal" : name, account ? { account } : undefined);
   offLine();
   await refreshEnv();
   applyEnvToConnect();
@@ -310,6 +336,8 @@ async function realAuth(name) {
   if (res.ok && envState) {
     const ok = name === "spotify" ? envState.spotifyOk || envState.spotifyToken
       : name === "tidal" ? envState.tidalSession
+      : name === "tidalSource" ? envState.tidalSource
+      : name === "tidalTarget" ? envState.tidalTarget
       : envState.ytmusicOk;
     if (ok) {
       markConnected(name, "Conectado");
@@ -319,7 +347,10 @@ async function realAuth(name) {
   }
   // Fallo: restaurar el botón y explicar
   $(s.btn).disabled = false;
-  $(s.btn).textContent = name === "ytmusic" ? "Conectar con YouTube Music" : `Conectar con ${name === "spotify" ? "Spotify" : "Tidal"}`;
+  $(s.btn).textContent = name === "ytmusic" ? "Conectar con YouTube Music"
+    : name === "tidalSource" ? "Conectar cuenta origen"
+    : name === "tidalTarget" ? "Conectar cuenta destino"
+    : `Conectar con ${name === "spotify" ? "Spotify" : "Tidal"}`;
   st.dataset.state = "off";
   st.innerHTML = '<span class="state-dot"></span>No conectado';
   $("dockHint").textContent = res.error
@@ -359,9 +390,21 @@ function renderSelect() {
   $("selectTools").hidden = isTt || (REAL && state.route === "st");
 
   if (isTt) {
+    $("ttSourceBlock").hidden = false;
     $("nameHint").textContent = REAL
-      ? "Se copiarán tus favoritos. La playlist se crea o actualiza en cada ejecución."
+      ? "Se crea o actualiza en la cuenta destino en cada ejecución."
       : `Se copiarán ${TIDAL_FAVORITES} favoritos. La playlist se crea o actualiza en cada ejecución.`;
+    const sel = $("ttSourceSelect");
+    const custom = $("ttSourceCustom");
+    if (state.ttSource && state.ttSource !== TT_SOURCE_FAVORITES) {
+      sel.value = "__custom__";
+      custom.value = state.ttSource;
+      custom.hidden = false;
+    } else {
+      sel.value = TT_SOURCE_FAVORITES;
+      custom.value = "";
+      custom.hidden = true;
+    }
     updateDock();
     return;
   }
@@ -523,6 +566,25 @@ $("playlistName").addEventListener("input", (e) => {
   state.playlistName = e.target.value.trim() || "Mis favoritos";
 });
 
+/* Origen de la copia (tt): sentinel de favoritos por defecto (D7) u
+   otra playlist nombrada de la cuenta origen. */
+$("ttSourceSelect").addEventListener("change", (e) => {
+  const custom = $("ttSourceCustom");
+  custom.hidden = e.target.value !== "__custom__";
+  if (e.target.value !== "__custom__") {
+    state.ttSource = TT_SOURCE_FAVORITES;
+    custom.value = "";
+  } else {
+    state.ttSource = custom.value.trim();
+  }
+  updateDock();
+});
+
+$("ttSourceCustom").addEventListener("input", (e) => {
+  state.ttSource = e.target.value.trim();
+  updateDock();
+});
+
 /* Modos de sync de Spotify (real) */
 document.querySelectorAll('input[name="stMode"]').forEach((radio) => {
   radio.addEventListener("change", () => {
@@ -601,7 +663,11 @@ async function startSyncReal(route) {
   } else if (route === "yt") {
     options = { playlists: [...state.selected] };
   } else {
-    options = { name: state.playlistName };
+    // tt (D7): playlist de la cuenta origen + nombre en la cuenta destino
+    options = {
+      source: state.ttSource || TT_SOURCE_FAVORITES,
+      targetName: state.playlistName,
+    };
   }
 
   const offLine = window.relay.onSyncLine((line) => {
@@ -675,7 +741,7 @@ function startSyncDemo() {
 
   addLog("Iniciando sincronización local");
   if (route === "tt") {
-    addLog(`Copiando ${total} favoritos de tu cuenta Tidal`);
+    addLog(`Copiando ${total} favoritos desde la cuenta origen`);
   } else {
     addLog("Nada se sube a servidores externos", "ok");
   }
