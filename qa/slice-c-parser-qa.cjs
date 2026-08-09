@@ -72,4 +72,16 @@ assert.equal(legacy.not_found, 5);
 assert.equal(legacy.playlists, 2);
 assert.ok(P.progressPct(legacy) <= 100);
 
+/* 5. Cancel vs failure resolution (D6 / REQ-104) ------------------- */
+// User pressed cancel + hard kill (close code null) -> "Cancelado", NOT "código null"
+assert.equal(P.resolveExitStatus(P.createStats(), { ok: false, code: null }, true), "cancelled");
+// Real failure (no cancel requested) -> "error"
+assert.equal(P.resolveExitStatus(P.createStats(), { ok: false, code: 1 }, false), "error");
+// Graceful CLI cancel (summary status=cancelled, clean exit) -> "cancelled"
+const cancelledRun = P.createStats();
+cancelledRun.status = "cancelled";
+assert.equal(P.resolveExitStatus(cancelledRun, { ok: true, code: 0 }, false), "cancelled");
+// Success -> "ok"
+assert.equal(P.resolveExitStatus(P.createStats(), { ok: true, code: 0 }, false), "ok");
+
 console.log("slice-c parser QA: all assertions passed");

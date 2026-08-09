@@ -89,6 +89,7 @@ const state = {
   syncDone: false,
   syncElapsed: 0,
   played: false, // si la demo de sync ya se ejecutó
+  cancelRequested: false, // true cuando el usuario pidió cancelar (D6)
   realStats: SummaryParser.createStats(), // stats parseadas del CLI real (D4)
 };
 
@@ -576,6 +577,7 @@ function updateRealStats() {
 /* Sync real (Electron) */
 async function startSyncReal(route) {
   state.realStats = SummaryParser.createStats();
+  state.cancelRequested = false;
 
   $("btnCancelSync").hidden = false;
   $("btnShowResults").hidden = true;
@@ -612,9 +614,12 @@ async function startSyncReal(route) {
     offExit();
     $("ring").classList.remove("is-live");
 
-    if (res.ok) {
-      const { matched, total } = state.realStats;
-      if (total) updateRealStats();
+    const status = SummaryParser.resolveExitStatus(
+      state.realStats, res, state.cancelRequested
+    );
+
+    if (status === "ok") {
+      if (state.realStats.total) updateRealStats();
       else {
         $("ringPct").textContent = "Listo";
         $("ringCount").textContent = "sincronización completa";
@@ -627,7 +632,17 @@ async function startSyncReal(route) {
       $("btnShowResults").hidden = false;
       state.syncDone = true;
       state.syncElapsed = 0;
+    } else if (status === "cancelled") {
+      // D6: cancelación real con resultados parciales — nunca "código null"
+      if (state.realStats.total) updateRealStats();
+      addLog("Sincronización cancelada", "warn");
+      $("syncTitle").textContent = "Cancelado";
+      $("syncSub").textContent = "Se conservan los resultados parciales";
+      $("btnCancelSync").hidden = true;
+      $("btnShowResults").hidden = false;
+      state.syncDone = true;
     } else {
+      if (state.realStats.total) updateRealStats();
       addLog(`La sincronización falló (${res.error || `código ${res.code}`})`, "err");
       $("syncTitle").textContent = "Error";
       $("syncSub").textContent = "Revisa el registro para más detalles";
@@ -764,6 +779,7 @@ $("btnBack").addEventListener("click", () => {
 
 $("btnCancelSync").addEventListener("click", () => {
   if (REAL) {
+    state.cancelRequested = true; // marca la cancelación ANTES de matar (D6)
     window.relay.syncCancel();
     addLog("Cancelando...", "warn");
     return;

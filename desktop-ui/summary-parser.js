@@ -126,11 +126,23 @@
     return Math.min(100, Math.round((stats.matched / stats.total) * 100));
   }
 
+  /* Distingue cancel de fallo (D6 / REQ-104): un resumen con status
+     "cancelled" (cancelación limpia del CLI) o un exit fallido tras
+     pedir cancelación NUNCA debe renderizarse como "falló (código null)". */
+  function resolveExitStatus(stats, res, cancelRequested) {
+    if (stats && stats.status === "cancelled") return "cancelled";
+    if (res && !res.ok && cancelRequested) return "cancelled";
+    if (stats && stats.status === "error") return "error";
+    if (res && !res.ok) return "error";
+    return "ok";
+  }
+
   return {
     parseSummaryLine,
     createStats,
     handleLine,
     applySummary,
     progressPct,
+    resolveExitStatus,
   };
 });
