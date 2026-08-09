@@ -8,13 +8,13 @@ exactly one ``SUMMARY <json>`` line on stderr (design D2 / REQ-004).
 
 from __future__ import annotations
 
-import json
 import os
 import sys
 import time
 
 from ...providers.tidal import open_tidal_session
 from ...services.tidal_copy_service import copy_tidal_playlist_between_accounts_wrapper
+from ..formatters import format_summary_line
 
 __all__ = ["CANCEL_SENTINEL", "cancel_requested", "run_tidal_copy"]
 
@@ -42,15 +42,17 @@ def _emit_summary(
     cancelled: bool,
     not_found: int,
 ) -> None:
-    payload = {
-        "status": status,
-        "matched": matched,
-        "total": total,
-        "rate": round(float(rate), 1),
-        "cancelled": bool(cancelled),
-        "not_found": not_found,
-    }
-    print("SUMMARY " + json.dumps(payload, ensure_ascii=False), file=sys.stderr)
+    print(
+        format_summary_line(
+            status=status,
+            matched=matched,
+            total=total,
+            rate=rate,
+            cancelled=cancelled,
+            not_found=not_found,
+        ),
+        file=sys.stderr,
+    )
 
 
 def run_tidal_copy(ctx) -> None:
