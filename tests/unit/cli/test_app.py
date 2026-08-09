@@ -112,9 +112,12 @@ def test_parser_tidal_copy_defaults():
     assert args.tidal_copy_target_file == ".session_target.yml"
 
 
-def test_parser_tidal_copy_requires_playlist():
-    with pytest.raises(SystemExit):
-        _build_parser().parse_args(["--tidal-copy-target-name", "Chill2"])
+def test_parser_tidal_copy_target_name_alone_is_noop():
+    # Flat additive parser (D1): optional copy flags without the main flag
+    # parse cleanly and dispatch nothing.
+    args = _build_parser().parse_args(["--tidal-copy-target-name", "Chill2"])
+    assert args.tidal_copy_playlist is None
+    assert args.tidal_copy_target_name == "Chill2"
 
 
 def test_dispatcher_routes_tidal_copy(mocker):

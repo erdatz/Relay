@@ -50,6 +50,31 @@ def _build_parser() -> argparse.ArgumentParser:
             "(creates or updates it)"
         ),
     )
+    parser.add_argument(
+        "--tidal-copy-playlist",
+        metavar="SOURCE",
+        help=(
+            "copy favorites (or a named playlist) between two Tidal accounts "
+            "using --tidal-copy-source-file/--tidal-copy-target-file"
+        ),
+    )
+    parser.add_argument(
+        "--tidal-copy-target-name",
+        metavar="NAME",
+        help="destination playlist name for the copy (default = source name)",
+    )
+    parser.add_argument(
+        "--tidal-copy-source-file",
+        metavar="PATH",
+        default=".session_source.yml",
+        help="source account Tidal session file (default: .session_source.yml)",
+    )
+    parser.add_argument(
+        "--tidal-copy-target-file",
+        metavar="PATH",
+        default=".session_target.yml",
+        help="target account Tidal session file (default: .session_target.yml)",
+    )
 
     # YouTube Music flags
     parser.add_argument(
@@ -172,6 +197,13 @@ def main() -> None:
         from .commands.tidal_favorites import run_export_favorites
 
         run_export_favorites(ctx)
+        return
+
+    # --- Tidal → Tidal two-account copy -------------------------------------
+    if args.tidal_copy_playlist:
+        from .commands.tidal_copy import run_tidal_copy
+
+        run_tidal_copy(ctx)
         return
 
     # --- Default: Spotify → Tidal -------------------------------------------
