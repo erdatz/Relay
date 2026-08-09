@@ -14,7 +14,7 @@ contextBridge.exposeInMainWorld("relay", {
   envCheck: () => ipcRenderer.invoke("env:check"),
 
   // Autenticación
-  authStart: (service) => ipcRenderer.invoke("auth:start", service),
+  authStart: (service, options) => ipcRenderer.invoke("auth:start", service, options),
   onAuthLine: (cb) => {
     const h = (_e, line) => cb(line);
     ipcRenderer.on("auth:line", h);

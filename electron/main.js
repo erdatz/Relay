@@ -13,6 +13,7 @@ const { spawn } = require("child_process");
 const fs = require("fs");
 const path = require("path");
 const { latestNotFoundFile } = require("./not-found-files.js");
+const TidalCopy = require("../desktop-ui/tt-copy.js");
 
 // No añadimos dependencias extra: parseo YAML mínimo por nuestra cuenta.
 const parseConfigYml = (() => {
@@ -199,7 +200,7 @@ function configKeys() {
 }
 
 /* ---------- IPC: autenticación real ---------- */
-ipcMain.handle("auth:start", async (event, service) => {
+ipcMain.handle("auth:start", async (event, service, options) => {
   const snippets = {
     spotify: [
       "-c",
@@ -208,11 +209,9 @@ ipcMain.handle("auth:start", async (event, service) => {
       + "open_spotify_session(load_config().spotify); "
       + "print('AUTH_OK spotify')",
     ],
-    tidal: [
-      "-c",
-      "from spotify_to_tidal.providers.tidal import open_tidal_session; "
-      + "open_tidal_session(); print('AUTH_OK tidal')",
-    ],
+    // D7: cada cuenta de la copia usa su propio archivo de sesión
+    // (.session_source.yml / .session_target.yml); sin cuenta -> .session.yml
+    tidal: ["-c", TidalCopy.tidalAuthSnippet(options && options.account)],
     ytmusic: ["-m", "spotify_to_tidal", "--ytmusic-oauth"],
   };
   if (!snippets[service]) return { ok: false, error: "Servicio desconocido" };
