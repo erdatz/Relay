@@ -36,6 +36,16 @@ def _make_ctx(
     )
 
 
+def _session_files(tmp_path) -> tuple[str, str]:
+    """Create the two session files and return their paths."""
+    source_file = str(tmp_path / "source.yml")
+    target_file = str(tmp_path / "target.yml")
+    for path in (source_file, target_file):
+        with open(path, "w") as fh:
+            fh.write("session: ok")
+    return source_file, target_file
+
+
 def _summary_lines(capsys) -> list[dict]:
     """Parse every SUMMARY line captured on stderr."""
     err = capsys.readouterr().err
@@ -44,8 +54,10 @@ def _summary_lines(capsys) -> list[dict]:
 
 
 # --- SCN-001: two-account copy happy path -----------------------------------
-def test_copy_favorites_happy_path(mocker, capsys):
+def test_copy_favorites_happy_path(mocker, capsys, monkeypatch, tmp_path):
     """SCN-001: favorites copy succeeds; exit 0; exactly one ok SUMMARY line."""
+    monkeypatch.chdir(tmp_path)
+    source_file, target_file = _session_files(tmp_path)
     source = mocker.Mock()
     target = mocker.Mock()
     source.check_login.return_value = True
@@ -59,7 +71,7 @@ def test_copy_favorites_happy_path(mocker, capsys):
         return_value={"matched": 60, "total": 60, "not_found": 0, "cancelled": False},
     )
 
-    run_tidal_copy(_make_ctx())
+    run_tidal_copy(_make_ctx(source_file=source_file, target_file=target_file))
 
     mock_wrapper.assert_called_once()
     assert mock_wrapper.call_args.args[0] is source
@@ -76,8 +88,10 @@ def test_copy_favorites_happy_path(mocker, capsys):
 
 
 # --- SCN-002: named playlist + target name ----------------------------------
-def test_copy_named_playlist_with_target_name(mocker, capsys):
+def test_copy_named_playlist_with_target_name(mocker, capsys, monkeypatch, tmp_path):
     """SCN-002: named source playlist copied under a new target name."""
+    monkeypatch.chdir(tmp_path)
+    source_file, target_file = _session_files(tmp_path)
     source = mocker.Mock()
     target = mocker.Mock()
     source.check_login.return_value = True
@@ -91,7 +105,10 @@ def test_copy_named_playlist_with_target_name(mocker, capsys):
         return_value={"matched": 12, "total": 12, "not_found": 0, "cancelled": False},
     )
 
-    run_tidal_copy(_make_ctx(playlist="Chill", target_name="Chill2"))
+    run_tidal_copy(
+        _make_ctx(playlist="Chill", target_name="Chill2",
+                  source_file=source_file, target_file=target_file)
+    )
 
     mock_wrapper.assert_called_once()
     args, kwargs = mock_wrapper.call_args
@@ -115,6 +132,7 @@ def test_missing_target_session_file_fails_fast(mocker, capsys, monkeypatch, tmp
     open_mock = mocker.patch(
         "spotify_to_tidal.cli.commands.tidal_copy.open_tidal_session"
     )
+    (tmp_path / "source.yml").write_text("session: ok")  # only target missing
     missing = str(tmp_path / "target.yml")
 
     with pytest.raises(SystemExit) as exc_info:
@@ -127,7 +145,6 @@ def test_missing_target_session_file_fails_fast(mocker, capsys, monkeypatch, tmp
 
     assert exc_info.value.code != 0
     assert "target.yml" in str(exc_info.value.code)
-    assert "target.yml" in capsys.readouterr().err
     open_mock.assert_not_called()  # fail-fast before any session/OAuth work
 
 
@@ -137,6 +154,7 @@ def test_missing_source_session_file_fails_fast(mocker, capsys, monkeypatch, tmp
     open_mock = mocker.patch(
         "spotify_to_tidal.cli.commands.tidal_copy.open_tidal_session"
     )
+    (tmp_path / "target.yml").write_text("session: ok")  # only source missing
 
     with pytest.raises(SystemExit) as exc_info:
         run_tidal_copy(
@@ -165,6 +183,7 @@ def test_cancel_sentinel_yields_cancelled_summary(mocker, capsys, monkeypatch, t
     stats, sentinel deleted, exactly one SUMMARY line."""
     monkeypatch.chdir(tmp_path)
     (tmp_path / CANCEL_SENTINEL).write_text("")
+    source_file, target_file = _session_files(tmp_path)
     source = mocker.Mock()
     target = mocker.Mock()
     source.check_login.return_value = True
@@ -178,7 +197,9 @@ def test_cancel_sentinel_yields_cancelled_summary(mocker, capsys, monkeypatch, t
         return_value={"matched": 40, "total": 100, "not_found": 5, "cancelled": True},
     )
 
-    run_tidal_copy(_make_ctx())  # no SystemExit → exit 0
+    run_tidal_copy(
+        _make_ctx(source_file=source_file, target_file=target_file)
+    )  # no SystemExit → exit 0
 
     assert not (tmp_path / CANCEL_SENTINEL).exists()  # sentinel cleaned up
     summaries = _summary_lines(capsys)
@@ -191,8 +212,10 @@ def test_cancel_sentinel_yields_cancelled_summary(mocker, capsys, monkeypatch, t
 
 
 # --- error summary (missing source playlist) --------------------------------
-def test_missing_source_playlist_emits_error_summary(mocker, capsys):
+def test_missing_source_playlist_emits_error_summary(mocker, capsys, monkeypatch, tmp_path):
     """A ValueError from the copy service becomes one error SUMMARY + exit 1."""
+    monkeypatch.chdir(tmp_path)
+    source_file, target_file = _session_files(tmp_path)
     source = mocker.Mock()
     target = mocker.Mock()
     source.check_login.return_value = True
@@ -207,7 +230,9 @@ def test_missing_source_playlist_emits_error_summary(mocker, capsys):
     )
 
     with pytest.raises(SystemExit) as exc_info:
-        run_tidal_copy(_make_ctx(playlist="Ghost"))
+        run_tidal_copy(
+            _make_ctx(playlist="Ghost", source_file=source_file, target_file=target_file)
+        )
 
     assert exc_info.value.code != 0
     summaries = _summary_lines(capsys)

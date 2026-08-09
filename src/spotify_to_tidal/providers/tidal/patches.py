@@ -76,31 +76,44 @@ def add_multiple_tracks_to_playlist(
     playlist: tidalapi.UserPlaylist,
     track_ids: List[int],
     chunk_size: int = 20,
-) -> None:
-    """Add ``track_ids`` in chunks, retrying silently-skipped tracks one by one."""
+    cancel_check=None,
+) -> tuple[int, int, bool]:
+    """Add ``track_ids`` in chunks, retrying silently-skipped tracks one by one.
+
+    When ``cancel_check`` is provided it is consulted at every chunk
+    boundary (≤ 50 tracks); returning True stops the copy early. Returns
+    ``(matched, not_found, cancelled)`` so callers can report partial
+    results (design D3).
+    """
+    matched = 0
+    not_found = 0
     for offset in tqdm(
         range(0, len(track_ids), chunk_size),
         desc="Adding new tracks to Tidal playlist",
     ):
+        if cancel_check is not None and cancel_check():
+            return matched, not_found, True
         chunk = track_ids[offset : offset + chunk_size]
         safe_reparse(playlist)
         try:
             added = playlist.add(chunk)
-            if len(added) < len(chunk):
-                added_set = set(added)
-                for track_id in chunk:
-                    if track_id not in added_set:
-                        safe_reparse(playlist)
-                        try:
-                            playlist.add([track_id])
-                        except Exception:  # noqa: BLE001
-                            print(
-                                f"Skipping track that Tidal refused to add: {track_id}"
-                            )
         except Exception:  # noqa: BLE001
+            added = []
+        if len(added) < len(chunk):
+            added_set = set(added)
             for track_id in chunk:
+                if track_id in added_set:
+                    matched += 1
+                    continue
                 safe_reparse(playlist)
                 try:
                     playlist.add([track_id])
+                    matched += 1
                 except Exception:  # noqa: BLE001
-                    print(f"Skipping track that Tidal refused to add: {track_id}")
+                    print(
+                        f"Skipping track that Tidal refused to add: {track_id}"
+                    )
+                    not_found += 1
+        else:
+            matched += len(added)
+    return matched, not_found, False

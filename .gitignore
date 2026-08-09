@@ -3,6 +3,7 @@ config.yml
 config.yaml
 .cache*
 .session*.yml
+.cancel
 .ytmusic_headers.json
 oauth.json
 ytmusic_progress.json
