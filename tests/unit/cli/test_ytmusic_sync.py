@@ -17,7 +17,10 @@ from spotify_to_tidal.providers.ytmusic import LIKED_SONGS_ID
 
 
 def _summary_lines(capsys) -> list[dict]:
-    err = capsys.readouterr().err
+    return _summary_lines_from(capsys.readouterr().err)
+
+
+def _summary_lines_from(err: str) -> list[dict]:
     lines = [l for l in err.splitlines() if l.startswith("SUMMARY ")]
     return [json.loads(l[len("SUMMARY "):]) for l in lines]
 
@@ -78,9 +81,9 @@ def test_sync_job_emits_per_playlist_summary(mocker, capsys):
     run_analyze_or_sync(_make_ctx(sync="PL123"))
 
     assert sync_mock.call_args.args[2] == "PL123"
-    out = capsys.readouterr().out
-    assert "Synced to Tidal playlist 'Dest Playlist'" in out  # legacy kept
-    summaries = _summary_lines(capsys)
+    captured = capsys.readouterr()
+    assert "Synced to Tidal playlist 'Dest Playlist'" in captured.out  # legacy kept
+    summaries = _summary_lines_from(captured.err)
     assert len(summaries) == 1
     assert summaries[0]["status"] == "ok"
     assert summaries[0]["matched"] == 48
@@ -133,7 +136,8 @@ def test_analyze_job_emits_single_summary(mocker, capsys):
 
 
 def test_dry_run_forces_analyze_without_exports(mocker, capsys):
-    """--ytmusic-dry alone routes to analyze with output_dir="" (no exports)."""
+    """--ytmusic-dry with --ytmusic-analyze routes to analyze with
+    output_dir="" (no exports)."""
     analyze_mock = mocker.patch(
         "spotify_to_tidal.cli.commands.ytmusic_sync.analyze_ytmusic_against_tidal",
         return_value=(
@@ -144,7 +148,7 @@ def test_dry_run_forces_analyze_without_exports(mocker, capsys):
     )
     _patch_env(mocker)
 
-    run_analyze_or_sync(_make_ctx(dry=True, sync=None))
+    run_analyze_or_sync(_make_ctx(analyze="PL456", dry=True))
 
     assert analyze_mock.call_args.kwargs["output_dir"] == ""
     assert len(_summary_lines(capsys)) == 1
