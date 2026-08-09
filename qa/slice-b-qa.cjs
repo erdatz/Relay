@@ -141,7 +141,8 @@ check("env exposes tidalSource/tidalTarget/tidalSession", () => {
   assert.ok(mainSrc.includes("tidalSession:"), "tidalSession");
 });
 check("spotify token globs .cache-*", () => {
-  assert.ok(mainSrc.includes('startsWith(".cache-")'));
+  const ttSrc = fs.readFileSync(path.join(ROOT, "desktop-ui", "tt-copy.js"), "utf8");
+  assert.ok(ttSrc.includes('startsWith(".cache-")'));
 });
 check("dead .cache dir check removed", () => {
   assert.ok(!mainSrc.includes('existsSync(path.join(PROJECT_ROOT, ".cache"))'));

@@ -149,13 +149,10 @@ ipcMain.handle("list:ytmusic", async () => {
   return { ok: true, items };
 });
 
-function sessionFileExists() {
-  for (const f of [".session.yml", ".session_source.yml", ".session_target.yml"]) {
-    if (fs.existsSync(path.join(PROJECT_ROOT, f))) return f;
-  }
-  return null;
-}
-
+/* Chequeo per-account de sesiones (REQ-107/D8): el CLI de copia usa
+   .session_source.yml/.session_target.yml; st/yt usan .session.yml;
+   Spotify usa .cache-<username> (spotipy). El viejo chequeo del
+   directorio .cache estaba muerto (F8) y desaparece. */
 function envSnapshot() {
   const configPath = path.join(PROJECT_ROOT, "config.yml");
   let spotifyOk = false;
@@ -173,13 +170,24 @@ function envSnapshot() {
     fs.existsSync(path.join(PROJECT_ROOT, ".ytmusic_headers.json")) ||
     fs.existsSync(path.join(PROJECT_ROOT, "oauth.json"));
 
+  let dirEntries = [];
+  try {
+    dirEntries = fs.readdirSync(PROJECT_ROOT);
+  } catch { dirEntries = []; }
+  const sessions = TidalCopy.checkSessions({
+    exists: (f) => fs.existsSync(path.join(PROJECT_ROOT, f)),
+    dirEntries,
+  });
+
   return {
     pythonOk: PYTHON !== "python" || true, // "python" en PATH se da por buena
     pythonPath: PYTHON,
     configPath,
     spotifyOk,
-    spotifyToken: fs.existsSync(path.join(PROJECT_ROOT, ".cache")),
-    tidalSession: sessionFileExists(),
+    spotifyToken: sessions.spotifyToken,
+    tidalSource: sessions.tidalSource,
+    tidalTarget: sessions.tidalTarget,
+    tidalSession: sessions.tidalSession,
     ytmusicOk: ytOk,
     projectRoot: PROJECT_ROOT,
     notFoundFile: latestNotFoundFile(PROJECT_ROOT),
