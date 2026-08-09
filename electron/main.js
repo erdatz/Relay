@@ -241,6 +241,19 @@ const SYNC_FLAGS = {
   all: [],
 };
 
+/* Contrato SUMMARY <json> (design D2 / REQ-004): el prefijo sobrevive
+   el pump mezclado stdout+stderr; el payload viaja en sync:exit para
+   que el renderer tenga el último resumen aunque pierda líneas. */
+function parseSummaryLine(line) {
+  const m = /^SUMMARY (.+)$/.exec(line);
+  if (!m) return null;
+  try {
+    return JSON.parse(m[1]);
+  } catch {
+    return null;
+  }
+}
+
 ipcMain.handle("sync:start", async (event, req) => {
   const { route, options } = req || {};
   event.sender.send("sync:started", { route });
@@ -262,22 +275,28 @@ ipcMain.handle("sync:start", async (event, req) => {
 
   if (jobs.length === 0) return { ok: false, error: "No hay nada que sincronizar" };
 
+  let lastSummary = null;
   for (const [i, args] of jobs.entries()) {
     if (jobs.length > 1) event.sender.send("sync:line", `[${i + 1}/${jobs.length}]`);
     const result = await runPython(args, {
-      onLine: (line) => event.sender.send("sync:line", line),
+      onLine: (line) => {
+        const summary = parseSummaryLine(line);
+        if (summary) lastSummary = summary;
+        event.sender.send("sync:line", line);
+      },
     });
     if (!result.ok) {
       event.sender.send("sync:exit", {
         ok: false,
         code: result.code,
         error: result.error || `El proceso terminó con código ${result.code}`,
+        summary: lastSummary,
       });
       return { ok: false };
     }
   }
 
-  event.sender.send("sync:exit", { ok: true, code: 0 });
+  event.sender.send("sync:exit", { ok: true, code: 0, summary: lastSummary });
   return { ok: true };
 });
 

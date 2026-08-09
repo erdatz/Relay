@@ -89,7 +89,7 @@ const state = {
   syncDone: false,
   syncElapsed: 0,
   played: false, // si la demo de sync ya se ejecutó
-  realStats: { matched: 0, total: 0, playlists: 0 }, // stats parseadas del CLI real
+  realStats: SummaryParser.createStats(), // stats parseadas del CLI real (D4)
 };
 
 /* ---------- Referencias ---------- */
@@ -554,47 +554,28 @@ function addLog(msg, kind) {
   log.scrollTop = log.scrollHeight;
 }
 
-/* Limpieza y parseo de líneas del CLI real */
+/* Limpieza de líneas del CLI real */
 function cleanLogLine(line) {
   return line.replace(/^\s*((INFO|WARNING|ERROR|DEBUG):[^:]+:)\s*/, "").trim();
 }
 
-const ANALYZE_RE = /Analyzed \d+ tracks in [\d.]+s?: (\d+) matched, (\d+) not found/;
-const SYNCED_RE = /Synced to Tidal playlist '.*?': (\d+)\/(\d+) tracks added/;
-
-function parseRealLine(line) {
-  const a = line.match(ANALYZE_RE);
-  if (a) {
-    state.realStats.matched = (state.realStats.matched || 0) + parseInt(a[1], 10);
-    state.realStats.total = (state.realStats.total || 0) + parseInt(a[1], 10) + parseInt(a[2], 10);
-    updateRealStats();
-    return true;
-  }
-  const s = line.match(SYNCED_RE);
-  if (s) {
-    state.realStats.matched = (state.realStats.matched || 0) + parseInt(s[1], 10);
-    state.realStats.total = (state.realStats.total || 0) + parseInt(s[2], 10);
-    state.realStats.playlists += 1;
-    updateRealStats();
-    return true;
-  }
-  return false;
-}
-
+/* El parseo vive en summary-parser.js (module puro, verificable con
+   node): SUMMARY <json> primero, regex legacy como fallback (D4/REQ-101). */
 function updateRealStats() {
-  const { matched, total } = state.realStats;
-  if (!total) return;
-  const pct = Math.round((matched / total) * 100);
+  const s = state.realStats;
+  if (!s.total) return;
+  const pct = SummaryParser.progressPct(s);
   $("ringPct").textContent = pct + "%";
-  $("ringCount").textContent = `${matched} / ${total} pistas`;
-  $("ringBar").style.strokeDashoffset = String(RING_C * (1 - matched / total));
-  $("statMatched").textContent = String(matched);
-  $("statMissing").textContent = String(total - matched);
+  $("ringCount").textContent = `${s.matched} / ${s.total} pistas`;
+  $("ringBar").style.strokeDashoffset = String(RING_C * (1 - s.matched / s.total));
+  $("statMatched").textContent = String(s.matched);
+  $("statMissing").textContent = String(s.not_found);
+  $("statRate").textContent = s.rate ? s.rate.toFixed(1) + "/s" : "—";
 }
 
 /* Sync real (Electron) */
 async function startSyncReal(route) {
-  state.realStats = { matched: 0, total: 0, playlists: 0 };
+  state.realStats = SummaryParser.createStats();
 
   $("btnCancelSync").hidden = false;
   $("btnShowResults").hidden = true;
@@ -624,7 +605,7 @@ async function startSyncReal(route) {
     const clean = cleanLogLine(line);
     if (!clean) return;
     addLog(clean, /error|could not|no se pudo/i.test(clean) ? "err" : undefined);
-    parseRealLine(clean);
+    if (SummaryParser.handleLine(state.realStats, clean)) updateRealStats();
   });
   const offExit = window.relay.onSyncExit((res) => {
     offLine();
