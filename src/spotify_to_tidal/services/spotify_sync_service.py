@@ -274,13 +274,20 @@ async def sync_playlist(
     config: AppConfig,
     track_cache: TrackMatchCache,
     failure_cache: MatchFailureDatabase,
-) -> None:
-    """Sync ``spotify_playlist`` into ``tidal_playlist`` (creating it if needed)."""
+) -> dict:
+    """Sync ``spotify_playlist`` into ``tidal_playlist`` (creating it if needed).
+
+    Returns a stats dict ``{"total", "matched", "not_found"}`` — the
+    numbers the CLI turns into its ``SUMMARY`` line (design D2 /
+    REQ-004). ``total`` is every source track, ``matched`` the ones
+    with a Tidal match (new or previously cached), ``not_found`` the
+    rest (newly failed or previously failed).
+    """
     spotify_tracks = await repeat_on_request_error(
         fetch_playlist_tracks, spotify_session, spotify_playlist
     )
     if not spotify_tracks:
-        return
+        return {"total": 0, "matched": 0, "not_found": 0}
 
     if tidal_playlist:
         old_tidal_tracks = await get_all_playlist_tracks(tidal_playlist)
@@ -321,6 +328,17 @@ async def sync_playlist(
             add_multiple_tracks_to_playlist, tidal_playlist, new_tidal_track_ids
         )
 
+    matched = sum(
+        1
+        for t in spotify_tracks
+        if t.get("id") and track_cache.get(t["id"]) is not None
+    )
+    return {
+        "total": len(spotify_tracks),
+        "matched": matched,
+        "not_found": len(spotify_tracks) - matched,
+    }
+
 
 async def sync_favorites(
     spotify_session: spotipy.Spotify,
@@ -328,8 +346,11 @@ async def sync_favorites(
     config: AppConfig,
     track_cache: TrackMatchCache,
     failure_cache: MatchFailureDatabase,
-) -> None:
-    """Sync the user's Spotify liked songs into their Tidal favorites."""
+) -> dict:
+    """Sync the user's Spotify liked songs into their Tidal favorites.
+
+    Returns the same stats dict contract as :func:`sync_playlist`.
+    """
     log.info("Loading favorite tracks from Spotify")
     spotify_tracks = await repeat_on_request_error(fetch_favorite_tracks, spotify_session)
 
@@ -358,6 +379,17 @@ async def sync_favorites(
     else:
         log.info("No new tracks to add to Tidal favorites")
 
+    matched = sum(
+        1
+        for t in spotify_tracks
+        if t.get("id") and track_cache.get(t["id"]) is not None
+    )
+    return {
+        "total": len(spotify_tracks),
+        "matched": matched,
+        "not_found": len(spotify_tracks) - matched,
+    }
+
 
 # ---------------------------------------------------------------------------
 # Sync wrappers (the CLI calls these — they run the coroutines)
@@ -375,13 +407,18 @@ async def _sync_all_playlists(
     config: AppConfig,
     track_cache: TrackMatchCache,
     failure_cache: MatchFailureDatabase,
-) -> None:
+) -> dict:
+    """Sync every ``(spotify_playlist, tidal_playlist|None)`` in parallel.
+
+    Returns the aggregated ``{"total", "matched", "not_found"}`` across
+    every playlist (additive over the per-playlist stats).
+    """
     sem = asyncio.Semaphore(_CROSS_PLAYLIST_CONCURRENCY)
 
-    async def _one(pair: tuple[dict, tidalapi.Playlist | None]) -> None:
+    async def _one(pair: tuple[dict, tidalapi.Playlist | None]) -> dict:
         async with sem:
             sp, td = pair
-            await sync_playlist(
+            return await sync_playlist(
                 spotify_session,
                 tidal_session,
                 sp,
@@ -391,7 +428,13 @@ async def _sync_all_playlists(
                 failure_cache,
             )
 
-    await asyncio.gather(*(_one(p) for p in playlists))
+    results = await asyncio.gather(*(_one(p) for p in playlists))
+    total = {"total": 0, "matched": 0, "not_found": 0}
+    for stats in results:
+        if stats:
+            for key in total:
+                total[key] += stats.get(key, 0)
+    return total
 
 
 def sync_playlists_wrapper(
@@ -402,10 +445,13 @@ def sync_playlists_wrapper(
     *,
     track_cache: TrackMatchCache | None = None,
     failure_cache: MatchFailureDatabase | None = None,
-) -> None:
-    """Sync every ``(spotify_playlist, tidal_playlist|None)`` in parallel."""
+) -> dict:
+    """Sync every ``(spotify_playlist, tidal_playlist|None)`` in parallel.
+
+    Returns the aggregated ``{"total", "matched", "not_found"}`` stats.
+    """
     fc, tc = get_default_caches() if (track_cache is None or failure_cache is None) else (failure_cache, track_cache)
-    asyncio.run(
+    return asyncio.run(
         _sync_all_playlists(
             spotify_session, tidal_session, playlists, config, tc, fc
         )
@@ -419,9 +465,13 @@ def sync_favorites_wrapper(
     *,
     track_cache: TrackMatchCache | None = None,
     failure_cache: MatchFailureDatabase | None = None,
-) -> None:
+) -> dict:
+    """Sync Spotify liked songs into Tidal favorites.
+
+    Returns the ``{"total", "matched", "not_found"}`` stats dict.
+    """
     fc, tc = get_default_caches() if (track_cache is None or failure_cache is None) else (failure_cache, track_cache)
-    asyncio.run(
+    return asyncio.run(
         sync_favorites(spotify_session, tidal_session, config, tc, fc)
     )
 
