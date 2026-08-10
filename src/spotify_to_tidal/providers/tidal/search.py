@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import asyncio
+import logging
 from typing import Any
 
 import tidalapi
@@ -16,6 +17,8 @@ from ...domain.matching.spotify_tidal import (
 )
 from ...domain.matching.text import canonicalize_text, compact_text, simple
 from ...infrastructure.cache import MatchFailureDatabase
+
+log = logging.getLogger(__name__)
 
 __all__ = ["tidal_search"]
 
@@ -76,9 +79,13 @@ async def tidal_search(
                 album_tracks = album.tracks()
                 if len(album_tracks) < spotify_track["track_number"]:
                     if len(album_tracks) == album.num_tracks:
-                        raise RuntimeError(
-                            f"Inconsistent Tidal album: {album.num_tracks=} but "
-                            f"tracks() returned {len(album_tracks)}"
+                        log.warning(
+                            "Inconsistent Tidal album %s (%s): num_tracks=%s "
+                            "but tracks() returned %s; skipping album",
+                            album.id,
+                            getattr(album, "name", "?"),
+                            album.num_tracks,
+                            len(album_tracks),
                         )
                     continue
                 track = album_tracks[spotify_track["track_number"] - 1]

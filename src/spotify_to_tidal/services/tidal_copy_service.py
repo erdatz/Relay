@@ -18,6 +18,7 @@ from collections.abc import Callable
 import tidalapi
 from tqdm import tqdm
 
+from ..infrastructure.retry import repeat_on_request_error
 from ..providers.tidal import (
     add_multiple_tracks_to_playlist,
     get_all_favorites,
@@ -155,9 +156,15 @@ async def copy_tidal_playlist_between_accounts(
                 cancelled = True
                 break
             try:
-                await asyncio.to_thread(target_session.user.favorites.add_track, tid)
+                await repeat_on_request_error(
+                    asyncio.to_thread,
+                    target_session.user.favorites.add_track,
+                    tid,
+                )
                 matched += 1
-            except Exception:  # noqa: BLE001
+            except Exception as e:  # noqa: BLE001
+                # Retries exhausted: only now count it as not found.
+                log.warning("Track %s not added after retries: %s", tid, e)
                 not_found += 1
         log.info("Done copying tracks to target favorites.")
         return {

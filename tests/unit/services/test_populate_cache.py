@@ -130,3 +130,16 @@ def test_populate_scales_linearly():
     assert cache.get("sp0") == 0
     assert cache.get("sp4999") == 4999
     assert cache.get("sp2500") == 2500
+
+
+def test_populate_isrc_fast_path_case_insensitive():
+    """isrc_match() normalizes with .upper(); the ISRC index must match the
+    same way or the fast path silently misses real-world casing differences."""
+    cache = TrackMatchCache()
+    # Tidal isrc en minúsculas, Spotify en mayúsculas (caso real entre plataformas)
+    tidal = [_td_track(1, "Song", ["Artist"], isrc="abcde1234567")]
+    spotify = [_sp_track("sp1", "Song", ["Artist"], isrc="ABCDE1234567")]
+
+    populate_track_match_cache(spotify, tidal, cache)
+
+    assert cache.get("sp1") == 1

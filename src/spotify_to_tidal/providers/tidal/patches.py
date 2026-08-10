@@ -52,8 +52,10 @@ def clear_tidal_playlist(
         return
 
     total = playlist.num_tracks
+    stale_rounds = 0
     with tqdm(desc="Erasing existing tracks from Tidal playlist", total=total) as progress:
         while playlist.num_tracks > 0:
+            before = playlist.num_tracks
             indices = list(range(min(playlist.num_tracks, chunk_size)))
             for _attempt in range(3):
                 try:
@@ -70,6 +72,16 @@ def clear_tidal_playlist(
                 )
                 break
             progress.update(len(indices))
+            if playlist.num_tracks < before:
+                stale_rounds = 0
+            else:
+                stale_rounds += 1
+                if stale_rounds >= 3:
+                    print(
+                        "Warning: Tidal playlist did not shrink after 3 "
+                        "attempts, aborting clear to avoid an infinite loop."
+                    )
+                    break
 
 
 def add_multiple_tracks_to_playlist(
@@ -95,10 +107,13 @@ def add_multiple_tracks_to_playlist(
             return matched, not_found, True
         chunk = track_ids[offset : offset + chunk_size]
         safe_reparse(playlist)
-        try:
-            added = playlist.add(chunk)
-        except Exception:  # noqa: BLE001
-            added = []
+        added: list = []
+        for _attempt in range(2):
+            try:
+                added = playlist.add(chunk)
+                break
+            except Exception:  # noqa: BLE001
+                time.sleep(1)
         if len(added) < len(chunk):
             added_set = set(added)
             for track_id in chunk:
@@ -106,10 +121,15 @@ def add_multiple_tracks_to_playlist(
                     matched += 1
                     continue
                 safe_reparse(playlist)
-                try:
-                    playlist.add([track_id])
-                    matched += 1
-                except Exception:  # noqa: BLE001
+                for _attempt in range(2):
+                    try:
+                        added_single = playlist.add([track_id])
+                        if added_single:
+                            matched += 1
+                            break
+                    except Exception:  # noqa: BLE001
+                        time.sleep(1)
+                else:
                     print(
                         f"Skipping track that Tidal refused to add: {track_id}"
                     )

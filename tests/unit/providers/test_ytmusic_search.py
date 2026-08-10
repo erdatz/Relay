@@ -66,7 +66,7 @@ def test_search_tidal_candidates_artist_fallback(mocker):
     # query, empty for everything else. This forces the fallback paths.
     mocker.patch(
         "spotify_to_tidal.providers.ytmusic.search._search_tidal_for",
-        side_effect=lambda s, q, limit=8: [bad] if q == "For You Snavs" else [],
+        side_effect=lambda s, q, limit=8, telemetry=None: [bad] if q == "For You Snavs" else [],
     )
 
     artist = mocker.Mock()
@@ -98,7 +98,7 @@ def test_run_queries_stream_cancels_queued_futures():
     started: list[str] = []
     started_lock = threading.Lock()
 
-    def fake_search(_session, query, limit=8):
+    def fake_search(_session, query, limit=8, telemetry=None):
         with started_lock:
             started.append(query)
         time.sleep(0.2)
@@ -153,7 +153,7 @@ def test_search_tidal_candidates_short_circuits_on_high_confidence(mocker):
     )
     mocker.patch(
         "spotify_to_tidal.providers.ytmusic.search._search_tidal_for",
-        side_effect=lambda s, q, limit=8: [good] if q == "For You Snavs" else [],
+        side_effect=lambda s, q, limit=8, telemetry=None: [good] if q == "For You Snavs" else [],
     )
     # If Strategy 4 fires, this would record an artist search call
     session.search.return_value = {"artists": []}
@@ -374,7 +374,7 @@ def test_strategy_3_catches_match_when_prioritised_set_fails(mocker):
         artist=SimpleNamespace(name="Snavs"),
     )
 
-    def fake_search(_session, query, limit=8):
+    def fake_search(_session, query, limit=8, telemetry=None):
         # The first call (Strategy 1+2) returns the decoy. Subsequent
         # calls (Strategy 3 title-only) return the real match.
         if "For You Snavs" in query:

@@ -177,3 +177,28 @@ def test_favorites_target_cancel_per_50_tracks(mocker):
     )
 
     assert stats == {"matched": 50, "total": 120, "not_found": 0, "cancelled": True}
+
+
+def test_favorites_add_failures_counted_as_not_found(mocker):
+    """Favorites add that always fails → counted as not_found, no exception.
+
+    RuntimeError is non-retryable for ``repeat_on_request_error`` (only
+    Tidal 429s / HTTP 5xx / connection errors are), so it surfaces
+    immediately and the service counts the track as not found without
+    sleeping through backoff.
+    """
+    source = mocker.Mock()
+    target = mocker.Mock()
+    _patch_provider_helpers(mocker)
+    mocker.patch(
+        "spotify_to_tidal.services.tidal_copy_service.get_all_favorites",
+        side_effect=[_track_ids(3), []],
+    )
+    target.user.favorites.add_track.side_effect = RuntimeError("add failed")
+
+    stats = copy_tidal_playlist_between_accounts_wrapper(
+        source, target, FAVORITES_SENTINEL, None
+    )
+
+    assert stats == {"matched": 0, "total": 3, "not_found": 3, "cancelled": False}
+    assert target.user.favorites.add_track.call_count == 3

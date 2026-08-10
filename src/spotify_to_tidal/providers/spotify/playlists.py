@@ -50,8 +50,14 @@ async def _page_through(
             results["limit"] * n
             for n in range(1, math.ceil(results["total"] / results["limit"]))
         ]
+        sem = asyncio.Semaphore(8)
+
+        async def _fetch_page(off: int) -> dict:
+            async with sem:
+                return await asyncio.to_thread(fetch_function, off)
+
         extra = await atqdm.gather(
-            *[asyncio.to_thread(fetch_function, off) for off in offsets],
+            *[_fetch_page(off) for off in offsets],
             desc=desc,
         )
         for chunk in extra:

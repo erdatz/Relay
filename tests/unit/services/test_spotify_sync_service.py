@@ -122,7 +122,7 @@ def test_sync_favorites_wrapper_returns_stats(mocker):
     stats = sync_favorites_wrapper(
         mocker.Mock(),
         tidal,
-        SimpleNamespace(),
+        SimpleNamespace(max_concurrency=1, rate_limit=10),
         track_cache=track_cache,
         failure_cache=_failure_cache_stub(),
     )
@@ -198,3 +198,60 @@ def test_sync_playlists_wrapper_aggregates_stats(mocker):
     )
 
     assert stats == {"total": 15, "matched": 14, "not_found": 1}
+
+
+def test_search_new_tracks_treats_exhausted_search_as_not_found(mocker, tmp_path):
+    """A track whose search retries are exhausted must not abort the batch."""
+    import asyncio
+
+    from spotify_to_tidal.config import AppConfig
+    from spotify_to_tidal.infrastructure.cache import (
+        MatchFailureDatabase,
+        TrackMatchCache,
+    )
+    from spotify_to_tidal.services import spotify_sync_service as svc
+
+    async def _boom(*args, **kwargs):
+        raise RuntimeError("network dead")
+
+    mocker.patch.object(svc, "repeat_on_request_error", new=_boom)
+    mocker.patch.object(svc, "tidal_search", new=_boom)
+    # Keep the not-found log out of the repo root (it would append to
+    # "songs not found.txt" in the CWD).
+    mocker.patch.object(svc, "write_simple_not_found_log")
+
+    fc = MatchFailureDatabase(str(tmp_path / "f.db"))
+    tc = TrackMatchCache()
+    # max_concurrency / rate_limit are read-only properties backed by the
+    # config dict, so set them via the constructor.
+    config = AppConfig({"max_concurrency": 1, "rate_limit": 10})
+
+    tracks = [{"id": "t1", "name": "Song", "artists": [{"name": "A"}]}]
+    asyncio.run(
+        svc.search_new_tracks_on_tidal(None, tracks, "pl", config, tc, fc)
+    )
+    assert tc.get("t1") is None
+
+
+def test_sync_all_playlists_isolates_failed_playlist(mocker):
+    """A playlist that hard-fails must not cancel its siblings (batch isolation)."""
+    import asyncio
+
+    from spotify_to_tidal.services import spotify_sync_service as svc
+
+    async def _fake(spotify_session, tidal_session, sp, td, config, track_cache, failure_cache):
+        if sp.get("id") == "bad":
+            raise RuntimeError("network dead")
+        return {"total": 2, "matched": 1, "not_found": 1}
+
+    mocker.patch.object(svc, "sync_playlist", new=_fake)
+
+    stats = asyncio.run(
+        svc._sync_all_playlists(
+            None, None,
+            [({"id": "good"}, None), ({"id": "bad"}, None)],
+            None, None, None,
+        )
+    )
+
+    assert stats == {"total": 2, "matched": 1, "not_found": 1}

@@ -1,0 +1,97 @@
+"""Tests for :mod:`spotify_to_tidal.providers.tidal.patches`."""
+
+from spotify_to_tidal.providers.tidal.patches import (
+    add_multiple_tracks_to_playlist,
+    clear_tidal_playlist,
+)
+
+
+class _FakePlaylist:
+    def __init__(self, num_tracks):
+        self.num_tracks = num_tracks
+        self._etag = "etag"
+        self._base_url = "https://fake"
+        self.id = "pl1"
+
+    def _reparse(self):
+        return True
+
+    def add(self, track_ids):
+        return list(track_ids)
+
+
+def test_clear_tidal_playlist_aborts_when_deletes_never_shrink(mocker, capsys):
+    """A persistent DELETE failure must not loop forever."""
+    playlist = _FakePlaylist(num_tracks=40)
+    mocker.patch(
+        "spotify_to_tidal.providers.tidal.patches.remove_indices_from_playlist",
+        side_effect=RuntimeError("delete failed"),
+    )
+    mocker.patch.object(playlist, "_reparse", return_value=True)
+    clear_tidal_playlist(playlist, chunk_size=20)
+    out = capsys.readouterr().out
+    assert "aborting clear" in out
+
+
+def test_add_multiple_tracks_retries_chunk_before_individual(mocker):
+    playlist = _FakePlaylist(num_tracks=0)
+    add = mocker.patch.object(
+        playlist, "add", side_effect=[RuntimeError("boom"), [1, 2]]
+    )
+    mocker.patch.object(playlist, "_reparse", return_value=True)
+    matched, not_found, cancelled = add_multiple_tracks_to_playlist(
+        playlist, [1, 2], chunk_size=2
+    )
+    assert matched == 2
+    assert not_found == 0
+    assert add.call_count == 2
+
+
+def test_add_multiple_tracks_counts_not_found_after_retries(mocker):
+    """A track that every retry refuses is counted as not found exactly once.
+
+    NOTE: the spec draft mocked ``add`` with ``return_value=[]``, but the
+    per-track retry counts a silent ``[]`` return as a match (only an
+    exception falls through to the ``else``). With an always-raising mock
+    the real control flow is: chunk add tries twice, then the per-track
+    add tries twice → 4 calls, 1 not_found (the call count the spec's
+    NOTE predicted).
+    """
+    playlist = _FakePlaylist(num_tracks=0)
+    add = mocker.patch.object(
+        playlist, "add", side_effect=RuntimeError("add failed")
+    )
+    mocker.patch.object(playlist, "_reparse", return_value=True)
+    matched, not_found, cancelled = add_multiple_tracks_to_playlist(
+        playlist, [99], chunk_size=1
+    )
+    assert matched == 0
+    assert not_found == 1
+    # chunk: 2 attempts (raise, raise → fallthrough with added=[]) then
+    # per-track: 2 attempts (raise, raise → else → not_found)
+    assert add.call_count == 4
+
+
+def test_safe_reparse_succeeds_after_retries(mocker):
+    """Transient reparse failures must be retried with backoff."""
+    from spotify_to_tidal.providers.tidal.patches import safe_reparse
+
+    mocker.patch("spotify_to_tidal.providers.tidal.patches.time.sleep")
+    playlist = _FakePlaylist(num_tracks=5)
+    reparse = mocker.patch.object(
+        playlist, "_reparse", side_effect=[RuntimeError("etag"), RuntimeError("etag"), True]
+    )
+    assert safe_reparse(playlist, retries=5) is True
+    assert reparse.call_count == 3
+
+
+def test_safe_reparse_gives_up_after_retries(mocker):
+    from spotify_to_tidal.providers.tidal.patches import safe_reparse
+
+    mocker.patch("spotify_to_tidal.providers.tidal.patches.time.sleep")
+    playlist = _FakePlaylist(num_tracks=5)
+    reparse = mocker.patch.object(
+        playlist, "_reparse", side_effect=RuntimeError("always down")
+    )
+    assert safe_reparse(playlist, retries=3) is False
+    assert reparse.call_count == 3

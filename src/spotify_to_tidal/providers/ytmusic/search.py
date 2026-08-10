@@ -29,6 +29,8 @@ Performance
 from __future__ import annotations
 
 import logging
+import threading
+import time
 from concurrent.futures import Future, ThreadPoolExecutor, as_completed
 from dataclasses import dataclass, field
 from typing import Any
@@ -89,6 +91,10 @@ class StrategyTelemetry:
     duplicate_candidates: int = 0
     """Tidal tracks returned by a query that were already seen."""
 
+    search_errors: int = 0
+    """Network failures during Tidal search, so callers avoid
+    negative caching on outages."""
+
 
 @dataclass
 class SearchStats:
@@ -105,6 +111,16 @@ class SearchStats:
     by_strategy: dict[str, int] = field(default_factory=dict)
     """Strategy name -> number of tracks it produced the first match for."""
     duplicates_skipped: int = 0
+    _lock: threading.Lock = field(default_factory=threading.Lock, repr=False)
+    """Serialises counter updates (worker threads mutate this object)."""
+
+    def _bump(self, key: str) -> None:
+        with self._lock:
+            setattr(self, key, getattr(self, key) + 1)
+
+    def _bump_strategy(self, key: str) -> None:
+        with self._lock:
+            self.by_strategy[key] = self.by_strategy.get(key, 0) + 1
 
 
 # Generic publisher channels that should NOT trigger an artist-based fallback
@@ -155,14 +171,37 @@ def _get_shared_query_pool() -> ThreadPoolExecutor:
     return _shared_query_pool
 
 
-def _search_tidal_for(tidal_session, query: str, limit: int = 8) -> list:
-    """Run a single Tidal search and return the track list (or empty)."""
-    try:
-        results = tidal_session.search(query, models=[tidalapi.media.Track], limit=limit)
-    except Exception as e:  # noqa: BLE001
-        log.warning("tidal search failed for %r: %s", query, e)
-        return []
-    return list(results.get("tracks") or [])
+def _search_tidal_for(
+    tidal_session, query: str, limit: int = 8, telemetry=None
+) -> list:
+    """Run a single Tidal search, retrying transient failures.
+
+    Returns the track list, or ``[]`` when the query genuinely yields
+    nothing. On persistent network failure the error is counted on
+    ``telemetry.search_errors`` (when provided) so callers can avoid
+    writing negative cache entries for what may be an outage.
+    """
+    for attempt in range(3):
+        try:
+            results = tidal_session.search(
+                query, models=[tidalapi.media.Track], limit=limit
+            )
+            return list(results.get("tracks") or [])
+        except Exception as e:  # noqa: BLE001
+            if attempt < 2:
+                log.warning(
+                    "tidal search failed for %r (attempt %d): %s",
+                    query,
+                    attempt + 1,
+                    e,
+                )
+                time.sleep(1 + attempt)
+            else:
+                log.warning("tidal search failed for %r: %s", query, e)
+                if telemetry is not None:
+                    telemetry.search_errors += 1
+                return []
+    return []
 
 
 def _run_queries_stream(
@@ -172,6 +211,7 @@ def _run_queries_stream(
     on_results,
     *,
     on_track=None,
+    telemetry=None,
 ) -> None:
     """Run all queries in parallel, streaming results as they arrive.
 
@@ -197,7 +237,7 @@ def _run_queries_stream(
         return
     pool = _get_shared_query_pool()
     futures: dict[Future, str] = {
-        pool.submit(_search_tidal_for, tidal_session, q, limit): q
+        pool.submit(_search_tidal_for, tidal_session, q, limit, telemetry): q
         for q in queries
     }
     try:
@@ -284,7 +324,7 @@ def search_tidal_candidates(
     candidates: dict[int, tuple[float, Any]] = {}
 
     if stats is not None:
-        stats.tracks_searched += 1
+        stats._bump("tracks_searched")
 
     def _max_score() -> float:
         return max((s for s, _ in candidates.values()), default=float("-inf"))
@@ -301,7 +341,13 @@ def search_tidal_candidates(
                 return
             _score_into(candidates, tracks, ctx)
 
-        _run_queries_stream(tidal_session, queries, limit=8, on_results=_on_query_result)
+        _run_queries_stream(
+            tidal_session,
+            queries,
+            limit=8,
+            on_results=_on_query_result,
+            telemetry=telemetry,
+        )
 
         if telemetry is not None:
             telemetry.strategy_1_2_candidates = max(0, len(candidates) - before)
@@ -309,8 +355,8 @@ def search_tidal_candidates(
             if telemetry is not None:
                 telemetry.strategy_1_2_matched = True
             if stats is not None:
-                stats.tracks_matched += 1
-                stats.by_strategy["1+2"] = stats.by_strategy.get("1+2", 0) + 1
+                stats._bump("tracks_matched")
+                stats._bump_strategy("1+2")
             return sorted(candidates.values(), key=lambda pair: -pair[0])
 
     # --- Strategy 3: title-only fallback (stream, early-exit) ---------------
@@ -330,7 +376,11 @@ def search_tidal_candidates(
                 _score_into(candidates, tracks, ctx)
 
             _run_queries_stream(
-                tidal_session, title_queries, limit=5, on_results=_on_title_result
+                tidal_session,
+                title_queries,
+                limit=5,
+                on_results=_on_title_result,
+                telemetry=telemetry,
             )
             if telemetry is not None:
                 telemetry.strategy_3_candidates = max(0, len(candidates) - before)
@@ -338,8 +388,8 @@ def search_tidal_candidates(
                 if telemetry is not None:
                     telemetry.strategy_3_matched = True
                 if stats is not None:
-                    stats.tracks_matched += 1
-                    stats.by_strategy["3"] = stats.by_strategy.get("3", 0) + 1
+                    stats._bump("tracks_matched")
+                    stats._bump_strategy("3")
                 return sorted(candidates.values(), key=lambda pair: -pair[0])
 
     # --- Strategy 4: artist discography fallback ----------------------------
@@ -388,8 +438,8 @@ def search_tidal_candidates(
                         if telemetry is not None:
                             telemetry.strategy_4_matched = True
                         if stats is not None:
-                            stats.tracks_matched += 1
-                            stats.by_strategy["4"] = stats.by_strategy.get("4", 0) + 1
+                            stats._bump("tracks_matched")
+                            stats._bump_strategy("4")
                         return sorted(candidates.values(), key=lambda pair: -pair[0])
 
                     # Phase 2: top-N albums only. ``get_albums()`` is
@@ -425,8 +475,8 @@ def search_tidal_candidates(
                         if telemetry is not None:
                             telemetry.strategy_4_matched = True
                         if stats is not None:
-                            stats.tracks_matched += 1
-                            stats.by_strategy["4"] = stats.by_strategy.get("4", 0) + 1
+                            stats._bump("tracks_matched")
+                            stats._bump_strategy("4")
                         return sorted(candidates.values(), key=lambda pair: -pair[0])
             except Exception as e:  # noqa: BLE001
                 log.warning("artist discography search failed for %r: %s", yt_art, e)

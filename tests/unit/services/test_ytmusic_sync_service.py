@@ -44,3 +44,36 @@ def test_sync_skips_already_present_tracks(mocker):
 
     # Only the new id (222) should be added; 111 was already in the playlist
     mock_add.assert_called_once_with(target_pl, [222])
+
+
+def test_process_one_track_skips_negative_cache_on_search_errors(
+    mocker, tmp_path
+):
+    """A network failure during Tidal search must not write a 7-day
+    negative cache entry for the track."""
+    from spotify_to_tidal.infrastructure.cache import MatchFailureDatabase
+    from spotify_to_tidal.services import ytmusic_sync_service as svc
+
+    def _flaky_search(*args, **kwargs):
+        kwargs.get("telemetry").search_errors = 1
+        return []
+
+    mocker.patch.object(
+        svc, "search_tidal_candidates", side_effect=_flaky_search
+    )
+    fc = MatchFailureDatabase(str(tmp_path / "f.db"))
+
+    record, is_matched = svc._process_one_track(
+        {
+            "videoId": "yt1",
+            "title": "Song",
+            "artists": [{"name": "A"}],
+            "duration_seconds": 180,
+        },
+        tidal_session=None,
+        skip_junk=False,
+        failure_cache=fc,
+    )
+    assert is_matched is False
+    assert record["reason"] == "tidal-unavailable"
+    assert fc.has_match_failure("yt1") is False

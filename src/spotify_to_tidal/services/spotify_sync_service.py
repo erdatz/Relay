@@ -239,12 +239,34 @@ async def search_new_tracks_on_tidal(
                 for t in tracks_to_search
             ],
             desc=task_description,
+            return_exceptions=True,
         )
 
     # Write outcomes to cache + log file
     not_found_lines: list[str] = []
     for idx, spotify_track in enumerate(tracks_to_search):
-        hit = results[idx]
+        result = results[idx]
+        if isinstance(result, Exception):
+            # Network/auth failure exhausted its retries: report the track
+            # as not found for this run, but do NOT write a negative
+            # cache entry (the failure may be transient).
+            log.error(
+                "Search failed for %r: %s",
+                spotify_track.get("name"),
+                result,
+            )
+            artist_names = ",".join(
+                a.get("name") or "Unknown Artist"
+                for a in spotify_track.get("artists", [])
+            )
+            line = (
+                f"{spotify_track['id']}: {artist_names} - "
+                f"{spotify_track.get('name') or 'Unknown Track'}"
+            )
+            not_found_lines.append(line)
+            print(f"Could not find the track {line}")
+            continue
+        hit = result
         if hit:
             track_cache.insert((spotify_track["id"], hit.id))
         else:
@@ -257,7 +279,7 @@ async def search_new_tracks_on_tidal(
                 f"{spotify_track.get('name') or 'Unknown Track'}"
             )
             not_found_lines.append(line)
-            print(f"\033[91mCould not find the track {line}\033[0m")
+            print(f"Could not find the track {line}")
 
     if not_found_lines:
         write_simple_not_found_log(not_found_lines, playlist_name)
@@ -372,10 +394,27 @@ async def sync_favorites(
             new_ids.append(match_id)
 
     if new_ids:
-        for tidal_id in tqdm(new_ids, desc="Adding new tracks to Tidal favorites"):
-            await asyncio.to_thread(
-                tidal_session.user.favorites.add_track, tidal_id
-            )
+        limiter = AsyncRateLimiter(
+            max_concurrency=config.max_concurrency, rate_limit=config.rate_limit
+        )
+        async with limiter.run():
+            for tidal_id in tqdm(new_ids, desc="Adding new tracks to Tidal favorites"):
+                await limiter.acquire()
+                try:
+                    await repeat_on_request_error(
+                        asyncio.to_thread,
+                        tidal_session.user.favorites.add_track,
+                        tidal_id,
+                    )
+                except Exception as e:  # noqa: BLE001
+                    # Failed after retries: report and continue; the next
+                    # run will retry it (not yet in Tidal favorites).
+                    log.error(
+                        "Could not add track %s to Tidal favorites after "
+                        "retries: %s",
+                        tidal_id,
+                        e,
+                    )
     else:
         log.info("No new tracks to add to Tidal favorites")
 
@@ -428,9 +467,15 @@ async def _sync_all_playlists(
                 failure_cache,
             )
 
-    results = await asyncio.gather(*(_one(p) for p in playlists))
+    results = await asyncio.gather(
+        *(_one(p) for p in playlists), return_exceptions=True
+    )
     total = {"total": 0, "matched": 0, "not_found": 0}
     for stats in results:
+        if isinstance(stats, Exception):
+            # Aislar el lote: una playlist fallida no tira abajo las demás.
+            log.error("Playlist sync failed: %s", stats)
+            continue
         if stats:
             for key in total:
                 total[key] += stats.get(key, 0)
@@ -450,7 +495,9 @@ def sync_playlists_wrapper(
 
     Returns the aggregated ``{"total", "matched", "not_found"}`` stats.
     """
-    fc, tc = get_default_caches() if (track_cache is None or failure_cache is None) else (failure_cache, track_cache)
+    default_fc, default_tc = get_default_caches()
+    tc = track_cache if track_cache is not None else default_tc
+    fc = failure_cache if failure_cache is not None else default_fc
     return asyncio.run(
         _sync_all_playlists(
             spotify_session, tidal_session, playlists, config, tc, fc
@@ -470,7 +517,9 @@ def sync_favorites_wrapper(
 
     Returns the ``{"total", "matched", "not_found"}`` stats dict.
     """
-    fc, tc = get_default_caches() if (track_cache is None or failure_cache is None) else (failure_cache, track_cache)
+    default_fc, default_tc = get_default_caches()
+    tc = track_cache if track_cache is not None else default_tc
+    fc = failure_cache if failure_cache is not None else default_fc
     return asyncio.run(
         sync_favorites(spotify_session, tidal_session, config, tc, fc)
     )
@@ -518,11 +567,11 @@ def get_playlists_from_config(
             spotify_playlist = spotify_session.playlist(playlist_id=sp_id)
         except spotipy.SpotifyException as e:
             print(f"Error getting Spotify playlist {sp_id}")
-            raise e
+            raise
         try:
             tidal_playlist = tidal_session.playlist(playlist_id=td_id)
         except Exception as e:
             print(f"Error getting Tidal playlist {td_id}")
-            raise e
+            raise
         output.append((spotify_playlist, tidal_playlist))
     return output

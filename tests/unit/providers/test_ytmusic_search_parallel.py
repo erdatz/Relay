@@ -24,7 +24,7 @@ def test_parallel_queries_are_dispatched_concurrently(mocker):
     session = mock.Mock()
     seen = []
 
-    def fake_search(_session, query, limit=8):
+    def fake_search(_session, query, limit=8, telemetry=None):
         seen.append(query)
         # Each query returns a distinct candidate
         return [_td_track(hash(query) & 0xFFFF, query, ["Artist"])]

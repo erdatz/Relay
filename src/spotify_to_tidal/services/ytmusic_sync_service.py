@@ -130,7 +130,8 @@ def _process_one_track(
 
     On success the match is written to ``track_cache`` and the failure
     cache entry is purged. On miss the failure is written to the
-    failure cache (which will suppress retries for 7 days by default).
+    failure cache (which suppresses retries with exponential backoff,
+    capped at 7 days).
     """
     yt_id = yt_track.get("videoId", "")
     yt_title = yt_track.get("title", "Unknown")
@@ -197,6 +198,11 @@ def _process_one_track(
             },
             True,
         )
+
+    if telemetry.search_errors:
+        # Tidal search failed (network) — do not write a negative cache
+        # entry for what may be a transient outage.
+        return {**base, "reason": "tidal-unavailable"}, False
 
     reason = "no-candidates"
     if candidates:
@@ -390,8 +396,10 @@ async def sync_ytmusic_to_tidal(
     try:
         existing = await asyncio.to_thread(tidal_session.user.playlists)
     except Exception as e:  # noqa: BLE001
-        log.warning("listing user playlists failed: %s", e)
-        existing = []
+        raise RuntimeError(
+            "Could not list Tidal playlists; refusing to create a "
+            f"duplicate playlist: {e}"
+        ) from e
     target = next((p for p in existing if p.name == target_name), None)
 
     existing_track_ids: set[int] = set()
@@ -405,8 +413,10 @@ async def sync_ytmusic_to_tidal(
         try:
             existing_track_ids = {t.id for t in await asyncio.to_thread(target.tracks)}
         except Exception as e:  # noqa: BLE001
-            log.warning("loading existing tracks from %r failed: %s", target.name, e)
-            existing_track_ids = set()
+            raise RuntimeError(
+                "Could not load existing tracks from target playlist "
+                f"{target.name!r}; refusing to re-add duplicates: {e}"
+            ) from e
 
     if matched:
         tidal_ids = [
