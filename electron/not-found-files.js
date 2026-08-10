@@ -5,7 +5,7 @@
    playlist con timestamp ("songs not found - <name> <ts>.txt",
    txt_writer.py), así que el glob elige el más nuevo por mtime
    descendente. Módulo puro (sin electron) para poder verificarlo
-   con node: qa/slice-c-parser-qa.cjs sección 6.
+   con node.
    ============================================================ */
 
 "use strict";

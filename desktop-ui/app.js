@@ -94,15 +94,23 @@ const state = {
   ttSource: TT_SOURCE_FAVORITES, // playlist de la cuenta origen (D7)
   syncTimer: null,
   syncDone: false,
+  syncStarting: false,
+  reviewOpen: false,
   syncElapsed: 0,
   played: false, // si la demo de sync ya se ejecutó
   cancelRequested: false, // true cuando el usuario pidió cancelar (D6)
   lastExit: null, // último payload de sync:exit (resumen + elapsed, T-13)
+  lastStatus: null, // estado resuelto de la última sync (pantalla 4)
   realStats: SummaryParser.createStats(), // stats parseadas del CLI real (D4)
 };
 
 /* ---------- Referencias ---------- */
 const $ = (id) => document.getElementById(id);
+
+// El <option> del select de origen no puede ejecutar JS: sincronizamos
+// su value con la fuente de verdad de tt-copy.js (LOW: drift silencioso).
+const ttFavoritesOption = $("ttFavoritesOption");
+if (ttFavoritesOption) ttFavoritesOption.value = TT_SOURCE_FAVORITES;
 
 const screens = {
   1: document.querySelector('[data-step="1"]'),
@@ -124,7 +132,7 @@ function fmtTime(sec) {
 
 function now() {
   const d = new Date();
-  return `${String(d.getMinutes()).padStart(2, "0")}:${String(d.getSeconds()).padStart(2, "0")}`;
+  return `${String(d.getHours()).padStart(2, "0")}:${String(d.getMinutes()).padStart(2, "0")}:${String(d.getSeconds()).padStart(2, "0")}`;
 }
 
 function playlistData() {
@@ -138,6 +146,110 @@ function selectedPlaylists() {
 function routeTotal() {
   if (state.route === "tt") return TIDAL_FAVORITES;
   return selectedPlaylists().reduce((sum, p) => sum + p.count, 0);
+}
+
+function selectionScope() {
+  if (state.route === "tt") return { playlists: 1, songs: REAL ? 0 : TIDAL_FAVORITES };
+  if (REAL && state.route === "st") {
+    if (state.stMode === "all") return { playlists: null, songs: 0 }; // "Todo": la biblioteca entera
+    if (state.stMode === "favorites") return { playlists: 1, songs: 0 };
+    if (state.stMode === "uri") return { playlists: 1, songs: 0 };
+  }
+  if (REAL && state.route === "yt") {
+    // Playlists reales: los ids no están en los datos demo, así que el
+    // conteo sale de state.selected (fix R1 del re-review final).
+    return { playlists: state.selected.size, songs: 0 };
+  }
+  const playlists = selectedPlaylists();
+  return { playlists: playlists.length, songs: playlists.reduce((sum, p) => sum + p.count, 0) };
+}
+
+function scopeLabel(summary) {
+  if (summary.playlists === null) return "Toda tu biblioteca";
+  return `${summary.playlists} ${summary.playlists === 1 ? "playlist" : "playlists"}`;
+}
+
+function renderSelectionSummary() {
+  const summary = selectionScope();
+  let text;
+  if (summary.playlists === null) {
+    // Modo "Todo" (real): el alcance es la biblioteca entera; los
+    // números exactos se conocen durante la sincronización.
+    text = "Toda tu biblioteca · se calculará durante la sincronización";
+  } else {
+    const songs = summary.songs
+      ? `${summary.songs.toLocaleString("es-ES")} canciones`
+      : (REAL ? "se calculará durante la sincronización" : "canciones por calcular");
+    text = `${summary.playlists} ${summary.playlists === 1 ? "playlist" : "playlists"} · ${songs}`;
+  }
+  $("selectionSummaryText").textContent = text;
+  $("selectionSummary").hidden = state.route === "tt" ? false : (REAL && state.route === "st" ? false : $("selectTools").hidden && state.selected.size === 0);
+}
+
+/* URI de playlist de Spotify aceptable: spotify:playlist:<id>,
+   enlace open.spotify.com/playlist/<id>, o el ID pelado (22 chars). */
+function isValidSpotifyUri(uri) {
+  return /^(spotify:playlist:[A-Za-z0-9]+|https?:\/\/open\.spotify\.com\/playlist\/[A-Za-z0-9]+|[A-Za-z0-9]{22})$/.test(uri);
+}
+
+function reviewScopeReady() {
+  if (state.route === "tt") {
+    if ($("ttSourceSelect").value === "__custom__" && !state.ttSource.trim()) return false;
+    return Boolean(state.playlistName.trim());
+  }
+  if (REAL && state.route === "st") {
+    if (state.stMode === "uri") return isValidSpotifyUri(state.stUri.trim());
+    if (state.stMode === "all" || state.stMode === "favorites") return true;
+    return false;
+  }
+  return state.selected.size > 0;
+}
+
+function openReview() {
+  if (state.syncStarting || !reviewScopeReady()) return;
+  const summary = selectionScope();
+  const route = ROUTES[state.route];
+  $("reviewRoute").textContent = route.label;
+  $("reviewOrigin").textContent = state.route === "tt" ? "Cuenta origen de Tidal" : state.route === "yt" ? "YouTube Music" : "Spotify";
+  $("reviewDestination").textContent = "Cuenta Tidal destino";
+  $("reviewPlaylists").textContent = scopeLabel(summary);
+  $("reviewSongs").textContent = summary.songs ? `${summary.songs.toLocaleString("es-ES")} canciones` : "Se calculará durante la sincronización";
+  $("reviewTargetRow").hidden = state.route !== "tt";
+  $("reviewTarget").textContent = state.playlistName || "Mis favoritos";
+  $("reviewBackdrop").hidden = false;
+  $("reviewPanel").hidden = false;
+  $("reviewPanel").setAttribute("tabindex", "-1");
+  $("reviewPanel").focus();
+  state.reviewOpen = true;
+}
+
+function closeReview() {
+  $("reviewPanel").hidden = true;
+  $("reviewBackdrop").hidden = true;
+  state.reviewOpen = false;
+  $("btnNext").focus();
+}
+
+function confirmReview() {
+  if (state.syncStarting || !state.reviewOpen || !reviewScopeReady()) return;
+  state.syncStarting = true;
+  closeReview();
+  goTo(3);
+  startSync();
+  state.syncStarting = false;
+}
+
+function setResultState(status, summary) {
+  const labels = {
+    completed: "Completada",
+    "completed-with-issues": "Completada con incidencias",
+    cancelled: "Cancelada",
+    failed: "Fallida",
+  };
+  $("resultStatus").textContent = `Estado: ${labels[status] || "Pendiente"}`;
+  $("resultStatus").dataset.status = status;
+  $("resultTitle").textContent = labels[status] || "Resultados";
+  $("resultSummary").textContent = summary;
 }
 
 /* ---------- Ruta ---------- */
@@ -182,12 +294,25 @@ function goTo(step) {
     const n = Number(li.dataset.stepnav);
     li.classList.toggle("is-active", n === step);
     li.classList.toggle("is-done", n < step);
+    const btn = li.querySelector(".stepper__btn");
+    // Solo los pasos anteriores son navegables — y nunca durante la sync.
+    if (btn) btn.disabled = n >= step || step === 3;
+    if (n === step) li.setAttribute("aria-current", "step");
+    else li.removeAttribute("aria-current");
   });
 
+  if (step !== 2 && state.reviewOpen) closeReview();
   if (step === 1) selectRoute(state.route);
   if (step === 2) renderSelect();
   if (step === 4) renderResults();
   updateDock();
+
+  // Gestión de foco (a11y): el título del paso recibe el foco al cambiar.
+  const heading = screens[step].querySelector("h1");
+  if (heading) {
+    heading.setAttribute("tabindex", "-1");
+    heading.focus({ preventScroll: true });
+  }
 }
 
 function needConnected() {
@@ -195,13 +320,16 @@ function needConnected() {
 }
 
 function updateDock() {
+  renderSelectionSummary();
   const back = $("btnBack");
   const next = $("btnNext");
   const hint = $("dockHint");
 
   if (state.step === 1) {
     back.hidden = true;
-    next.hidden = true;
+    next.hidden = false;
+    next.textContent = "Continuar";
+    next.disabled = !needConnected();
     hint.textContent = needConnected() ? "Todo listo para continuar" : "Conecta las cuentas para continuar";
   } else if (state.step === 2) {
     back.hidden = false;
@@ -210,16 +338,23 @@ function updateDock() {
     if (state.route === "tt") {
       // Origen: sentinel de favoritos por defecto; si eligió "Otra
       // playlist…" debe escribir el nombre para poder continuar.
+      // Además la playlist destino necesita un nombre (F2).
       const customActive = $("ttSourceSelect").value === "__custom__";
-      next.disabled = customActive && !state.ttSource.trim();
-      hint.textContent = customActive
-        ? "Escribe el nombre de la playlist en la cuenta origen"
-        : "La playlist se crea o actualiza en la cuenta destino en cada ejecución";
+      const noName = !state.playlistName.trim();
+      next.disabled = (customActive && !state.ttSource.trim()) || noName;
+      hint.textContent = noName
+        ? "Escribe un nombre para la playlist en la cuenta destino"
+        : customActive
+          ? "Escribe el nombre de la playlist en la cuenta origen"
+          : "La playlist se crea o actualiza en la cuenta destino en cada sincronización";
     } else if (state.route === "st" && REAL) {
       const uriMode = state.stMode === "uri";
-      next.disabled = uriMode && !state.stUri.trim();
+      const uriOk = isValidSpotifyUri(state.stUri.trim());
+      const uriError = $("stUriError");
+      uriError.hidden = !(uriMode && state.stUri.trim() && !uriOk);
+      next.disabled = uriMode && !uriOk;
       hint.textContent = uriMode
-        ? "Pega el enlace o el ID de una playlist"
+        ? (state.stUri.trim() && !uriOk ? "Revisa el enlace: debe ser una playlist de Spotify" : "Pega el enlace o el ID de una playlist")
         : state.stMode === "favorites"
           ? "Se sincronizarán tus favoritos"
           : "Se sincronizarán playlists y favoritos";
@@ -230,7 +365,9 @@ function updateDock() {
         : "Elige al menos una playlist";
     }
   } else if (state.step === 3) {
-    back.hidden = false;
+    // Durante la sync no hay "Volver" destructivo: la pantalla tiene su
+    // propio Cancelar, que conserva los resultados parciales (D6).
+    back.hidden = true;
     next.hidden = true;
     hint.textContent = "";
   } else {
@@ -240,31 +377,86 @@ function updateDock() {
     next.disabled = false;
     hint.textContent = "";
   }
-
-  $("dock").classList.toggle("dock--solo", back.hidden && next.hidden);
 }
 
 /* ---------- Conexión (demo) ---------- */
 const SERVICES = {
-  spotify: { btn: "btnConnectSpotify", card: "cardSpotify", state: "stateSpotify", chip: "chipSpotify" },
-  ytmusic: { btn: "btnConnectYouTube", card: "cardYouTube", state: "stateYouTube", chip: "chipYouTube" },
-  tidal:   { btn: "btnConnectTidal",   card: "cardTidal",   state: "stateTidal",   chip: "chipTidal" },
-  tidalSource: { btn: "btnConnectTidalSource", card: "cardTidalSource", state: "stateTidalSource", chip: "chipTidal" },
-  tidalTarget: { btn: "btnConnectTidalTarget", card: "cardTidalTarget", state: "stateTidalTarget", chip: "chipTidal" },
+  spotify: { btn: "btnConnectSpotify", logout: "btnLogoutSpotify", card: "cardSpotify", state: "stateSpotify", chip: "chipSpotify", label: "Conectar con Spotify" },
+  ytmusic: { btn: "btnConnectYouTube", logout: "btnLogoutYouTube", card: "cardYouTube", state: "stateYouTube", chip: "chipYouTube", label: "Conectar con YouTube Music" },
+  tidal:   { btn: "btnConnectTidal",   logout: "btnLogoutTidal",   card: "cardTidal",   state: "stateTidal",   chip: "chipTidal",   label: "Conectar con Tidal" },
+  tidalSource: { btn: "btnConnectTidalSource", logout: "btnLogoutTidalSource", card: "cardTidalSource", state: "stateTidalSource", chip: "chipTidal", label: "Conectar cuenta origen" },
+  tidalTarget: { btn: "btnConnectTidalTarget", logout: "btnLogoutTidalTarget", card: "cardTidalTarget", state: "stateTidalTarget", chip: "chipTidal", label: "Conectar cuenta destino" },
 };
+
+const CONNECTED_LABEL = "Conectar de nuevo"; // el botón siempre permite re-autenticar
+
+function refreshChips() {
+  // La ruta tt comparte el chip Tidal: solo enciende si AMBAS cuentas
+  // de la copia están conectadas; st/yt usan la sesión única.
+  const tt = state.connected.tidalSource && state.connected.tidalTarget;
+  $("chipTidal").classList.toggle("is-on", state.connected.tidal || tt);
+  $("chipSpotify").classList.toggle("is-on", state.connected.spotify);
+  $("chipYouTube").classList.toggle("is-on", state.connected.ytmusic);
+  accountStrip.hidden = !(
+    state.connected.spotify || state.connected.ytmusic ||
+    state.connected.tidal || state.connected.tidalSource || state.connected.tidalTarget
+  );
+}
+
+/* Pinta la línea de estado de una tarjeta sin interpolar texto en
+   innerHTML (los labels jamás deben poder inyectar HTML). */
+function setStateLine(st, label) {
+  st.textContent = "";
+  const dot = document.createElement("span");
+  dot.className = "state-dot";
+  st.append(dot, document.createTextNode(label));
+}
 
 function markConnected(name, label) {
   const s = SERVICES[name];
   state.connected[name] = true;
-  $(s.btn).textContent = label || "Conectado";
-  $(s.btn).disabled = true;
+  $(s.btn).textContent = CONNECTED_LABEL;
+  $(s.btn).disabled = false;              // re-ejecutar OAuth siempre posible
   $(s.btn).classList.add("is-connected");
+  $(s.logout).hidden = false;
   const st = $(s.state);
   st.dataset.state = "on";
-  st.innerHTML = `<span class="state-dot"></span>${label || "Conectado"}`;
+  setStateLine(st, label || "Conectado");
   $(s.card).classList.add("is-connected");
-  $(s.chip).classList.add("is-on");
-  accountStrip.hidden = false;
+  refreshChips();
+  updateDock();
+}
+
+/* Configurada pero SIN sesión (p. ej. credenciales de Spotify en
+   config.yml sin token): el botón queda habilitado y la tarjeta
+   explica el estado, para que Conectar sea siempre el camino. */
+function markConfigured(name, label) {
+  const s = SERVICES[name];
+  state.connected[name] = false;
+  $(s.btn).textContent = s.label;
+  $(s.btn).disabled = false;
+  $(s.btn).classList.remove("is-connected");
+  $(s.logout).hidden = true;
+  const st = $(s.state);
+  st.dataset.state = "warn";
+  setStateLine(st, label || "Configurado, sin sesión");
+  $(s.card).classList.remove("is-connected");
+  refreshChips();
+  updateDock();
+}
+
+function markDisconnected(name) {
+  const s = SERVICES[name];
+  state.connected[name] = false;
+  $(s.btn).textContent = s.label;
+  $(s.btn).disabled = false;
+  $(s.btn).classList.remove("is-connected");
+  $(s.logout).hidden = true;
+  const st = $(s.state);
+  st.dataset.state = "off";
+  setStateLine(st, "No conectado");
+  $(s.card).classList.remove("is-connected");
+  refreshChips();
   updateDock();
 }
 
@@ -274,7 +466,7 @@ function connectProvider(name) {
   $(s.btn).textContent = "Conectando...";
   const st = $(s.state);
   st.dataset.state = "busy";
-  st.innerHTML = '<span class="state-dot"></span>Abriendo navegador...';
+  setStateLine(st, "Abriendo navegador...");
   accountStrip.hidden = false;
 
   setTimeout(() => markConnected(name), REDUCED ? 100 : 1300);
@@ -282,32 +474,44 @@ function connectProvider(name) {
 
 /* ---------- Conexión (real, Electron) ---------- */
 let envState = null;
+let currentExitHandler = null; // handleSyncExit del sync en curso (para fallbacks)
+let cancelFallbackTimer = null; // timer de seguridad de la cancelación
+let ytListInFlight = false; // evita dobles listados concurrentes (doble click)
 
+let envChain = Promise.resolve();
 async function refreshEnv() {
-  envState = await window.relay.envCheck();
+  // Serializa los chequeos: dos auth/logout concurrentes no pueden
+  // pisarse (un snapshot viejo no debe resucitar chips "Conectado").
+  envChain = envChain
+    .then(() => window.relay.envCheck())
+    .catch(() => null);
+  envState = await envChain;
   return envState;
 }
 
 function applyEnvToConnect() {
   if (!envState) return;
-  // El botón sigue habilitado (permite re-ejecutar OAuth), pero el estado
-  // muestra lo que ya hay configurado.
-  if (envState.spotifyOk || envState.spotifyToken) markConnected("spotify", envState.spotifyToken ? "Sesión guardada" : "Configurado");
-  if (envState.tidalSession) markConnected("tidal", "Sesión guardada");
-  if (envState.tidalSource) markConnected("tidalSource", "Sesión guardada");
-  if (envState.tidalTarget) markConnected("tidalTarget", "Sesión guardada");
-  if (envState.ytmusicOk) markConnected("ytmusic", "Sesión guardada");
+  const sessionLabel = "Sesión disponible en esta ejecución";
+  // Spotify: la config (client_id/secret) NO es una sesión. Con config
+  // pero sin token la tarjeta queda en "Configurado, sin sesión" con el
+  // botón habilitado — nunca la trampa de deshabilitar Conectar.
+  if (envState.spotifyToken) markConnected("spotify", sessionLabel);
+  else if (envState.spotifyOk) markConfigured("spotify", "Configurado, sin sesión");
+  else markDisconnected("spotify");
+  if (envState.tidalSession) markConnected("tidal", sessionLabel);
+  else markDisconnected("tidal");
+  if (envState.tidalSource) markConnected("tidalSource", sessionLabel);
+  else markDisconnected("tidalSource");
+  if (envState.tidalTarget) markConnected("tidalTarget", sessionLabel);
+  else markDisconnected("tidalTarget");
+  if (envState.ytmusicOk) markConnected("ytmusic", sessionLabel);
+  else markDisconnected("ytmusic");
 
+  // Sin diagnósticos de ingeniería en la UI: solo avisar si falta el CLI.
   const note = $("pageNote");
-  const checks = [
-    envState.pythonOk ? "CLI OK" : "CLI no encontrado",
-    envState.spotifyOk ? "config Spotify OK" : "config Spotify pendiente",
-    envState.tidalSession ? "sesión Tidal OK" : "sesión Tidal pendiente",
-    envState.tidalSource ? "Tidal origen OK" : "Tidal origen pendiente",
-    envState.tidalTarget ? "Tidal destino OK" : "Tidal destino pendiente",
-    envState.ytmusicOk ? "YT Music OK" : "YT Music pendiente",
-  ];
-  note.textContent = `App real · ${checks.join(" · ")}`;
+  note.textContent = envState.pythonOk
+    ? ""
+    : "No se encontró el CLI de Python del proyecto (revisa que exista la carpeta .venv).";
   note.style.color = "var(--text-faint)";
 }
 
@@ -317,7 +521,7 @@ async function realAuth(name) {
   $(s.btn).textContent = "Conectando...";
   const st = $(s.state);
   st.dataset.state = "busy";
-  st.innerHTML = '<span class="state-dot"></span>Abriendo navegador...';
+  setStateLine(st, "Abriendo navegador...");
   accountStrip.hidden = false;
   $("dockHint").textContent = "Completa la autorización en el navegador";
 
@@ -328,9 +532,19 @@ async function realAuth(name) {
   // Cuentas de la copia (tt): auth:start("tidal", {account}) para que
   // main.js abra .session_source.yml / .session_target.yml (D7).
   const account = name === "tidalSource" ? "source" : name === "tidalTarget" ? "target" : null;
-  const res = await window.relay.authStart(account ? "tidal" : name, account ? { account } : undefined);
-  offLine();
-  await refreshEnv();
+  let res = null;
+  try {
+    res = await window.relay.authStart(account ? "tidal" : name, account ? { account } : undefined);
+  } catch (err) {
+    res = { ok: false, error: (err && err.message) ? err.message : String(err) };
+  } finally {
+    offLine();
+  }
+  try {
+    await refreshEnv();
+  } catch {
+    // El chequeo de entorno falló: dejar la UI en el estado actual.
+  }
   applyEnvToConnect();
 
   if (res.ok && envState) {
@@ -345,17 +559,34 @@ async function realAuth(name) {
       return;
     }
   }
-  // Fallo: restaurar el botón y explicar
-  $(s.btn).disabled = false;
-  $(s.btn).textContent = name === "ytmusic" ? "Conectar con YouTube Music"
-    : name === "tidalSource" ? "Conectar cuenta origen"
-    : name === "tidalTarget" ? "Conectar cuenta destino"
-    : `Conectar con ${name === "spotify" ? "Spotify" : "Tidal"}`;
-  st.dataset.state = "off";
-  st.innerHTML = '<span class="state-dot"></span>No conectado';
+  // Fallo: restaurar el estado y explicar
+  const detail = res.detail ? ` ${res.detail}` : "";
   $("dockHint").textContent = res.error
-    ? `No se pudo conectar: ${res.error}`
-    : "No se detectó la sesión. Revisa la configuración en config.yml";
+    ? `No se pudo conectar: ${res.error}${detail}`
+    : "No se detectó la sesión. Revisa tu conexión y vuelve a intentarlo";
+}
+
+/* Cierre de sesión por servicio (F2): borra los archivos de
+   sesión/oauth de la cuenta en main.js y re-sincroniza la UI. */
+async function logoutProvider(name) {
+  if (!REAL) {
+    markDisconnected(name);
+    $("dockHint").textContent = "Sesión cerrada (demo)";
+    return;
+  }
+  const account = name === "tidalSource" ? "source" : name === "tidalTarget" ? "target" : null;
+  const service = account ? "tidal" : name;
+  let res;
+  try {
+    res = await window.relay.authLogout(service, account ? { account } : undefined);
+  } catch (err) {
+    res = { ok: false, error: (err && err.message) ? err.message : String(err) };
+  }
+  await refreshEnv();
+  applyEnvToConnect();
+  $("dockHint").textContent = res.ok
+    ? (res.removed.length ? "Sesión cerrada" : "No había sesión guardada")
+    : `No se pudo cerrar la sesión: ${res.error}`;
 }
 
 /* ---------- Init del modo real ---------- */
@@ -366,15 +597,22 @@ function initReal() {
 
   Object.keys(SERVICES).forEach((name) => {
     $(SERVICES[name].btn).addEventListener("click", () => realAuth(name));
+    $(SERVICES[name].logout).addEventListener("click", () => logoutProvider(name));
   });
 
-  refreshEnv().then(applyEnvToConnect);
+  refreshEnv()
+    .then(applyEnvToConnect)
+    .catch(() => {
+      // El chequeo inicial falló: nada conectado hasta el próximo refresh.
+      Object.keys(SERVICES).forEach((name) => markDisconnected(name));
+    });
 }
 
 /* ---------- Conexión (demo) ---------- */
 if (!REAL) {
   Object.keys(SERVICES).forEach((name) => {
     $(SERVICES[name].btn).addEventListener("click", () => connectProvider(name));
+    $(SERVICES[name].logout).addEventListener("click", () => logoutProvider(name));
   });
 }
 
@@ -392,8 +630,8 @@ function renderSelect() {
   if (isTt) {
     $("ttSourceBlock").hidden = false;
     $("nameHint").textContent = REAL
-      ? "Se crea o actualiza en la cuenta destino en cada ejecución."
-      : `Se copiarán ${TIDAL_FAVORITES} favoritos. La playlist se crea o actualiza en cada ejecución.`;
+      ? "Se crea o actualiza en la cuenta destino en cada sincronización."
+      : `Se copiarán ${TIDAL_FAVORITES} favoritos. La playlist se crea o actualiza en cada sincronización.`;
     const sel = $("ttSourceSelect");
     const custom = $("ttSourceCustom");
     if (state.ttSource && state.ttSource !== TT_SOURCE_FAVORITES) {
@@ -419,17 +657,42 @@ function renderSelect() {
 
 /* Lista real de YouTube Music */
 async function loadYtPlaylists() {
+  if (ytListInFlight) return;
+  ytListInFlight = true;
   const skeleton = $("playlistSkeleton");
   const list = $("playlistList");
   const actions = $("selectActions");
+  const error = $("playlistError");
+  const empty = $("playlistEmpty");
   skeleton.hidden = false;
   list.hidden = true;
   actions.hidden = true;
+  error.hidden = true;
+  empty.hidden = true;
 
-  const res = await window.relay.listYtmusic();
+  let res;
+  try {
+    res = await window.relay.listYtmusic();
+  } catch {
+    skeleton.hidden = true;
+    error.hidden = false;
+    $("selectSub").textContent = "No se pudieron cargar tus playlists de YouTube Music. Vuelve a conectar la cuenta o revisa tu conexión.";
+    updateDock();
+    ytListInFlight = false;
+    return;
+  }
+  ytListInFlight = false;
   skeleton.hidden = true;
   if (!res.ok) {
-    $("selectSub").textContent = `No se pudo listar YouTube Music (código ${res.error}). Revisa la conexión.`;
+    error.hidden = false;
+    $("selectSub").textContent = "No se pudieron cargar tus playlists de YouTube Music. Vuelve a conectar la cuenta o revisa tu conexión.";
+    updateDock();
+    return;
+  }
+
+  if (res.items.length === 0) {
+    empty.hidden = false;
+    state.selected = new Set();
     updateDock();
     return;
   }
@@ -488,9 +751,13 @@ function loadPlaylists() {
   const skeleton = $("playlistSkeleton");
   const list = $("playlistList");
   const actions = $("selectActions");
+  const error = $("playlistError");
+  const empty = $("playlistEmpty");
 
   setTimeout(() => {
     skeleton.hidden = true;
+    error.hidden = true;
+    empty.hidden = true;
     list.hidden = false;
     actions.hidden = false;
 
@@ -562,8 +829,13 @@ $("btnSelectNone").addEventListener("click", () => {
   updateDock();
 });
 
+$("btnRetryPlaylists").addEventListener("click", () => {
+  if (REAL && state.route === "yt") loadYtPlaylists();
+});
+
 $("playlistName").addEventListener("input", (e) => {
-  state.playlistName = e.target.value.trim() || "Mis favoritos";
+  state.playlistName = e.target.value.trim();
+  updateDock();
 });
 
 /* Origen de la copia (tt): sentinel de favoritos por defecto (D7) u
@@ -615,13 +887,29 @@ function addLog(msg, kind) {
   m.textContent = msg;
   line.append(t, m);
   log.appendChild(line);
-  log.scrollTop = log.scrollHeight;
+  // Registro acotado: una sync muy verbosa no debe crecer el DOM sin límite.
+  while (log.children.length > 500) log.removeChild(log.firstChild);
+  if (!log.hidden) log.scrollTop = log.scrollHeight;
 }
 
 /* Limpieza de líneas del CLI real */
 function cleanLogLine(line) {
   return line.replace(/^\s*((INFO|WARNING|ERROR|DEBUG):[^:]+:)\s*/, "").trim();
 }
+
+/* Registro colapsable (progressive disclosure): oculto por defecto;
+   se expande a petición o automáticamente al fallar la sincronización. */
+function setLogExpanded(open) {
+  const show = Boolean(open);
+  $("syncLog").hidden = !show;
+  $("logToggleLabel").textContent = show ? "Ocultar registro" : "Ver registro";
+  $("btnLogToggle").setAttribute("aria-expanded", String(show));
+  if (show) $("syncLog").scrollTop = $("syncLog").scrollHeight;
+}
+
+$("btnLogToggle").addEventListener("click", () => {
+  setLogExpanded($("syncLog").hidden);
+});
 
 /* El parseo vive en summary-parser.js (module puro, verificable con
    node): SUMMARY <json> primero, regex legacy como fallback (D4/REQ-101). */
@@ -631,7 +919,9 @@ function updateRealStats() {
   const pct = SummaryParser.progressPct(s);
   $("ringPct").textContent = pct + "%";
   $("ringCount").textContent = `${s.matched} / ${s.total} pistas`;
-  $("ringBar").style.strokeDashoffset = String(RING_C * (1 - s.matched / s.total));
+  $("ringBar").style.strokeDashoffset = String(
+    Math.max(0, Math.min(RING_C, RING_C * (1 - s.matched / s.total)))
+  );
   $("statMatched").textContent = String(s.matched);
   $("statMissing").textContent = String(s.not_found);
   $("statRate").textContent = s.rate ? s.rate.toFixed(1) + "/s" : "—";
@@ -639,19 +929,25 @@ function updateRealStats() {
 
 /* Sync real (Electron) */
 async function startSyncReal(route) {
+  // Un timer de cancelación viejo no debe disparar sobre la sync nueva.
+  if (cancelFallbackTimer) {
+    clearTimeout(cancelFallbackTimer);
+    cancelFallbackTimer = null;
+  }
   state.realStats = SummaryParser.createStats();
   state.cancelRequested = false;
 
   $("btnCancelSync").hidden = false;
   $("btnShowResults").hidden = true;
   $("ringPct").textContent = "En vivo";
-  $("ringCount").textContent = "ejecutando el CLI";
+  $("ringCount").textContent = "preparando la sincronización";
   $("ringBar").style.strokeDashoffset = String(RING_C * 0.63);
   $("ring").classList.add("is-live");
   $("statMatched").textContent = "0";
   $("statMissing").textContent = "0";
   $("statRate").textContent = "—";
   $("syncLog").innerHTML = "";
+  setLogExpanded(false);
   $("syncTitle").textContent = "Sincronizando";
   $("syncSub").textContent = ROUTES[route].syncSub;
 
@@ -676,15 +972,28 @@ async function startSyncReal(route) {
     addLog(clean, /error|could not|no se pudo/i.test(clean) ? "err" : undefined);
     if (SummaryParser.handleLine(state.realStats, clean)) updateRealStats();
   });
-  const offExit = window.relay.onSyncExit((res) => {
+
+  let ended = false;
+  const handleSyncExit = (res) => {
+    if (ended) return;
+    ended = true;
     offLine();
     offExit();
     $("ring").classList.remove("is-live");
     state.lastExit = res;
 
+    // Fallback: si el CLI mandó el SUMMARY dentro de sync:exit (main.js
+    // lo envía a propósito) y el stream lo perdió, usamos ese payload.
+    if (!state.realStats.total && res.summary) {
+      SummaryParser.applySummary(state.realStats, res.summary);
+    }
+
+    const wasCancelled = state.cancelRequested;
+    state.cancelRequested = false;
     const status = SummaryParser.resolveExitStatus(
-      state.realStats, res, state.cancelRequested
+      state.realStats, res, wasCancelled
     );
+    state.lastStatus = status;
 
     if (status === "ok") {
       if (state.realStats.total) updateRealStats();
@@ -693,8 +1002,9 @@ async function startSyncReal(route) {
         $("ringCount").textContent = "sincronización completa";
         $("ringBar").style.strokeDashoffset = "0";
       }
-      addLog("Sincronización completada", "ok");
-      $("syncTitle").textContent = "Sincronizado";
+      const completedWithIssues = state.realStats.not_found > 0;
+      addLog(completedWithIssues ? "Sincronización completada con incidencias" : "Sincronización completada", completedWithIssues ? "warn" : "ok");
+      $("syncTitle").textContent = completedWithIssues ? "Completado con incidencias" : "Sincronizado";
       $("syncSub").textContent = "Todo listo para revisar";
       $("btnCancelSync").hidden = true;
       $("btnShowResults").hidden = false;
@@ -712,13 +1022,35 @@ async function startSyncReal(route) {
     } else {
       if (state.realStats.total) updateRealStats();
       addLog(`La sincronización falló (${res.error || `código ${res.code}`})`, "err");
+      setLogExpanded(true);
       $("syncTitle").textContent = "Error";
       $("syncSub").textContent = "Revisa el registro para más detalles";
-      $("btnCancelSync").disabled = false;
+      $("btnCancelSync").hidden = true;
+      $("btnShowResults").hidden = false;
+      state.syncDone = true;
     }
-  });
+  };
 
-  await window.relay.syncStart({ route, options });
+  const offExit = window.relay.onSyncExit(handleSyncExit);
+  currentExitHandler = handleSyncExit;
+
+  let res = null;
+  try {
+    res = await window.relay.syncStart({ route, options });
+  } catch (err) {
+    res = { ok: false, error: (err && err.message) ? err.message : String(err) };
+  }
+
+  // Defensa: si main.js rechaza ANTES de iniciar (modo desconocido,
+  // argumentos faltantes, proceso ocupado) no llega sync:exit y la UI
+  // quedaría bloqueada en el paso 3. Sintetizar el fallo aquí.
+  if (!ended && res && !res.ok) {
+    handleSyncExit({
+      ok: false,
+      code: -1,
+      error: res.error || "No se pudo iniciar la sincronización",
+    });
+  }
 }
 
 /* Sync demo */
@@ -728,6 +1060,7 @@ function startSyncDemo() {
   const speed = route === "tt" ? 150 : 55;
 
   $("btnCancelSync").hidden = false;
+  $("btnCancelSync").disabled = false;
   $("btnShowResults").hidden = true;
   $("ringPct").textContent = "0%";
   $("ringCount").textContent = `0 / ${total} pistas`;
@@ -736,21 +1069,19 @@ function startSyncDemo() {
   $("statMissing").textContent = "0";
   $("statRate").textContent = "0/s";
   $("syncLog").innerHTML = "";
+  setLogExpanded(false);
   $("syncTitle").textContent = "Preparando...";
   $("syncSub").textContent = ROUTES[route].syncSub;
 
   addLog("Iniciando sincronización local");
   if (route === "tt") {
     addLog(`Copiando ${total} favoritos desde la cuenta origen`);
-  } else {
-    addLog("Nada se sube a servidores externos", "ok");
   }
 
   let processed = 0;
   let matched = 0;
   let missing = 0;
   let elapsed = 0;
-  const rateLimitAt = route === "tt" ? -1 : Math.floor(total * 0.42);
 
   state.syncTimer = setInterval(() => {
     elapsed += 0.25;
@@ -772,10 +1103,6 @@ function startSyncDemo() {
     $("statMissing").textContent = String(missing);
     $("statRate").textContent = speed + "/s";
 
-    if (processed === rateLimitAt) {
-      addLog("HTTP 429 de Tidal: límite de peticiones. Esperando 12s...", "warn");
-    }
-
     const milestones = route === "tt"
       ? [{ name: state.playlistName, count: total }]
       : selectedPlaylists().reduce((acc, p) => {
@@ -795,17 +1122,18 @@ function startSyncDemo() {
         }
         return;
       }
-      addLog(`Analyzed "${p.name}": ${p.count} pistas`);
+      addLog(`Analizadas "${p.name}": ${p.count} pistas`);
       const m = Math.floor(p.count * 0.965);
-      addLog(`Match: ${m}/${p.count} encontradas (${((m / p.count) * 100).toFixed(1)}%)`, "ok");
-      if (!p.liked) addLog(`Creada playlist de Tidal "${p.name}"`, "ok");
+      addLog(`Coincidencias: ${m}/${p.count} encontradas (${((m / p.count) * 100).toFixed(1)}%)`, "ok");
+      if (!p.liked) addLog(`Playlist de Tidal creada: "${p.name}"`, "ok");
     });
 
     if (processed >= total) {
       clearInterval(state.syncTimer);
       state.syncElapsed = elapsed;
-      addLog("Sincronización completada", "ok");
-      $("syncTitle").textContent = "Sincronizado";
+      const completedWithIssues = missing > 0;
+      addLog(completedWithIssues ? "Sincronización completada con incidencias" : "Sincronización completada", completedWithIssues ? "warn" : "ok");
+      $("syncTitle").textContent = completedWithIssues ? "Completado con incidencias" : "Sincronizado";
       $("syncSub").textContent = "Todo listo para revisar";
       $("btnCancelSync").hidden = true;
       $("btnShowResults").hidden = false;
@@ -824,46 +1152,99 @@ routeTiles.forEach((tile) => {
   tile.addEventListener("click", () => selectRoute(tile.dataset.route));
 });
 
+/* Stepper navegable hacia atrás (nunca durante la sincronización:
+   ahí el único camino es Cancelar o Ver resultados). */
+stepNavs.forEach((li) => {
+  const btn = li.querySelector(".stepper__btn");
+  if (!btn) return;
+  btn.addEventListener("click", () => {
+    const n = Number(li.dataset.stepnav);
+    if (n < state.step && state.step !== 3) goTo(n);
+  });
+});
+
 $("btnNext").addEventListener("click", () => {
   if (state.step === 1 && needConnected()) goTo(2);
-  else if (state.step === 2 && (state.route === "tt" || (REAL && state.route === "st" && !(state.stMode === "uri" && !state.stUri.trim())) || state.selected.size > 0)) {
-    goTo(3);
-    startSync();
-  } else if (state.step === 4) {
+  else if (state.step === 2) openReview();
+  else if (state.step === 4) {
     state.syncDone = false;
     state.played = false;
+    state.cancelRequested = false;
     goTo(2);
   }
 });
 
 $("btnBack").addEventListener("click", () => {
+  // En el paso 3 no hay "Volver" (oculto): Cancelar conserva los
+  // resultados parciales y es el único camino de salida de la sync.
   if (state.step === 2) goTo(1);
-  else if (state.step === 3) {
-    if (REAL) window.relay.syncCancel();
-    else clearInterval(state.syncTimer);
-    goTo(2);
-  }
 });
 
 $("btnCancelSync").addEventListener("click", () => {
   if (REAL) {
+    if (state.cancelRequested) return; // ya se está cancelando
     state.cancelRequested = true; // marca la cancelación ANTES de matar (D6)
-    window.relay.syncCancel();
+    window.relay.syncCancel().catch(() => {});
     addLog("Cancelando...", "warn");
+    // Fallback: si sync:exit nunca llega (kill falló, proceso colgado),
+    // no dejar la UI en "Cancelando..." para siempre.
+    cancelFallbackTimer = setTimeout(() => {
+      if (!state.syncDone && currentExitHandler) {
+        currentExitHandler({
+          ok: false,
+          code: -1,
+          error: "La sincronización no respondió a la cancelación",
+        });
+      }
+    }, 15000);
     return;
   }
   clearInterval(state.syncTimer);
-  addLog("Sincronización cancelada por el usuario", "err");
+  addLog("Sincronización cancelada por el usuario", "warn");
   $("btnCancelSync").disabled = true;
+  state.syncDone = false;
+  state.cancelRequested = true;
   setTimeout(() => goTo(2), REDUCED ? 50 : 800);
 });
 
 $("btnShowResults").addEventListener("click", () => goTo(4));
+$("btnReviewCancel").addEventListener("click", closeReview);
+$("btnReviewBack").addEventListener("click", closeReview);
+$("btnReviewConfirm").addEventListener("click", confirmReview);
+$("reviewBackdrop").addEventListener("click", closeReview);
+$("reviewPanel").addEventListener("keydown", (event) => {
+  if (event.key === "Escape") {
+    closeReview();
+    return;
+  }
+  // Trampa de foco mínima: Tab cicla dentro del diálogo (a11y).
+  if (event.key === "Tab") {
+    const focusables = $("reviewPanel").querySelectorAll(
+      "button, [href], input, select, textarea, [tabindex]:not([tabindex='-1'])"
+    );
+    if (!focusables.length) return;
+    const first = focusables[0];
+    const last = focusables[focusables.length - 1];
+    if (event.shiftKey && document.activeElement === first) {
+      event.preventDefault();
+      last.focus();
+    } else if (!event.shiftKey && document.activeElement === last) {
+      event.preventDefault();
+      first.focus();
+    }
+  }
+});
 
 /* ---------- Pantalla 4: resultados ---------- */
 function renderResults() {
   if (REAL) renderResultsReal();
   else renderResultsDemo();
+}
+
+function setMissingCount(total, shown) {
+  $("missingCount").textContent = total > shown
+    ? `Mostrando ${shown} de ${total}`
+    : `${total} ${total === 1 ? "canción" : "canciones"}`;
 }
 
 function renderResultsDemo() {
@@ -873,6 +1254,10 @@ function renderResultsDemo() {
   const isTt = route === "tt";
   const matched = isTt ? total : Math.floor(total * 0.965);
   const missing = total - matched;
+  const cancelled = state.cancelRequested && !state.syncDone;
+  setResultState(cancelled ? "cancelled" : (missing > 0 ? "completed-with-issues" : "completed"), cancelled
+    ? "La sincronización se canceló antes de terminar."
+    : missing > 0 ? `${matched} encontradas y ${missing} no encontradas.` : "Todas las pistas seleccionadas se copiaron.");
 
   $("resultHeroLabel").textContent = isTt ? "favoritos en Tidal" : "pistas en Tidal";
   $("resultBig").textContent = `${matched} / ${total}`;
@@ -881,11 +1266,11 @@ function renderResultsDemo() {
   $("resultPlaylists").textContent = isTt ? String(total) : String(selectedPlaylists().length);
   $("resultLabelMissing").textContent = isTt ? "Copiadas" : "No encontradas";
   $("resultMissing").textContent = isTt ? String(total) : String(missing);
-  $("resultMissing").classList.toggle("stat__value--warn", !isTt);
+  $("resultMissing").classList.toggle("stat__value--warn", !isTt && missing > 0);
   $("resultTime").textContent = fmtTime(state.syncElapsed || total / speed);
   $("resultLabelTime").textContent = "Tiempo total";
   $("resultRate").textContent = speed + "/s";
-  $("resultLabelRate").textContent = isTt ? "Estado" : "Velocidad media";
+  $("resultLabelRate").textContent = isTt ? "Copiadas por segundo" : "Velocidad media";
 
   if (isTt) {
     $("ttBlock").hidden = false;
@@ -895,15 +1280,22 @@ function renderResultsDemo() {
   }
 
   $("ttBlock").hidden = true;
-  $("missingBlock").hidden = false;
+  $("missingBlock").hidden = missing === 0;
   const list = $("missingList");
   list.innerHTML = "";
-  MISSING_SONGS.slice(0, Math.min(missing, MISSING_SONGS.length)).forEach((m) => {
+  const shown = Math.min(missing, MISSING_SONGS.length);
+  setMissingCount(missing, shown);
+  MISSING_SONGS.slice(0, shown).forEach((m) => {
     const li = document.createElement("li");
     li.className = "missing__item";
-    li.innerHTML = `
-      <span class="missing__song">${m.song}<span class="missing__artist"> · ${m.artist}</span></span>
-    `;
+    const song = document.createElement("span");
+    song.className = "missing__song";
+    song.textContent = m.song;
+    const artist = document.createElement("span");
+    artist.className = "missing__artist";
+    artist.textContent = ` · ${m.artist}`;
+    song.appendChild(artist);
+    li.appendChild(song);
     list.appendChild(li);
   });
 }
@@ -916,19 +1308,29 @@ async function renderResultsReal() {
   const elapsed = state.lastExit && typeof state.lastExit.elapsed === "number"
     ? state.lastExit.elapsed
     : 0;
+  const status = state.lastStatus === "cancelled"
+    ? "cancelled"
+    : (s.status === "error" || (state.lastExit && !state.lastExit.ok)
+        ? "failed"
+        : (missing > 0 ? "completed-with-issues" : "completed"));
+  setResultState(status, status === "cancelled"
+    ? "La sincronización se canceló; se muestran los resultados parciales."
+    : status === "failed"
+      ? "La sincronización no terminó. Revisa el registro y vuelve a intentarlo."
+      : missing > 0 ? `${s.matched} encontradas y ${missing} no encontradas.` : "Todas las pistas procesadas se copiaron.");
 
   $("resultHeroLabel").textContent = isTt ? "favoritos en Tidal" : "pistas en Tidal";
-  $("resultBig").textContent = s.total ? `${s.matched} / ${s.total}` : "—";
+  $("resultBig").textContent = s.total ? `${s.matched} / ${s.total}` : "Sin datos";
 
   $("resultLabelPlaylists").textContent = isTt ? "Favoritos" : "Playlists sincronizadas";
-  $("resultPlaylists").textContent = isTt ? (s.total ? String(s.total) : "—") : String(s.playlists);
+  $("resultPlaylists").textContent = isTt ? (s.total ? String(s.total) : "Sin datos") : String(s.playlists);
   $("resultLabelMissing").textContent = isTt ? "Copiadas" : "No encontradas";
-  $("resultMissing").textContent = s.total ? String(missing) : "—";
+  $("resultMissing").textContent = s.total ? String(missing) : "Sin datos";
   $("resultMissing").classList.toggle("stat__value--warn", !isTt && missing > 0);
-  $("resultTime").textContent = elapsed ? fmtTime(elapsed) : "—";
+  $("resultTime").textContent = elapsed ? fmtTime(elapsed) : "No disponible";
   $("resultLabelTime").textContent = "Tiempo total";
-  $("resultRate").textContent = s.rate ? s.rate.toFixed(1) + "/s" : "—";
-  $("resultLabelRate").textContent = isTt ? "Estado" : "Velocidad media";
+  $("resultRate").textContent = s.rate ? s.rate.toFixed(1) + "/s" : "No disponible";
+  $("resultLabelRate").textContent = isTt ? "Copiadas por segundo" : "Velocidad media";
 
   if (isTt) {
     $("ttBlock").hidden = false;
@@ -940,35 +1342,42 @@ async function renderResultsReal() {
   $("ttBlock").hidden = true;
   $("missingBlock").hidden = false;
 
-  const res = await window.relay.readNotFound();
+  let res;
+  try {
+    res = await window.relay.readNotFound();
+  } catch {
+    res = { lines: [] };
+  }
   const list = $("missingList");
   list.innerHTML = "";
 
-  // En modo real los dos botones abren el archivo generado por el CLI
-  $("btnExportCsv").textContent = "Abrir archivo";
+  // El bridge actual abre el archivo más reciente; no distingue formatos.
+  $("btnExportCsv").textContent = "Abrir lista";
+  $("btnExportCsv").hidden = false;
   $("btnExportTxt").hidden = true;
 
-  if (res.lines.length === 0) {
+  const shown = Math.min(res.lines.length, 50);
+  setMissingCount(res.lines.length, shown);
+  $("missingBlock").hidden = res.lines.length === 0;
+  res.lines.slice(0, 50).forEach((line) => {
     const li = document.createElement("li");
     li.className = "missing__item";
-    li.innerHTML = '<span class="missing__song">Sin no encontradas</span>';
+    const [song, ...rest] = line.split(" - ");
+    const songEl = document.createElement("span");
+    songEl.className = "missing__song";
+    songEl.textContent = song;
+    const artistEl = document.createElement("span");
+    artistEl.className = "missing__artist";
+    artistEl.textContent = rest.length ? ` · ${rest.join(" - ")}` : "";
+    songEl.appendChild(artistEl);
+    li.appendChild(songEl);
     list.appendChild(li);
-    $("missingBlock").querySelector(".missing__exports").style.opacity = "0.45";
-  } else {
-    $("missingBlock").querySelector(".missing__exports").style.opacity = "1";
-    res.lines.slice(0, 50).forEach((line) => {
-      const li = document.createElement("li");
-      li.className = "missing__item";
-      const [song, ...rest] = line.split(" - ");
-      li.innerHTML = `<span class="missing__song">${song}<span class="missing__artist">${rest.length ? " · " + rest.join(" - ") : ""}</span></span>`;
-      list.appendChild(li);
-    });
-  }
+  });
 }
 
 $("btnExportCsv").addEventListener("click", () => {
   if (REAL) {
-    window.relay.exportOpen();
+    window.relay.exportOpen().catch(() => {});
     return;
   }
   const csv = MISSING_SONGS.map((m) => `"${m.song}","${m.artist}"`).join("\n");
@@ -977,7 +1386,7 @@ $("btnExportCsv").addEventListener("click", () => {
 
 $("btnExportTxt").addEventListener("click", () => {
   if (REAL) {
-    window.relay.exportOpen();
+    window.relay.exportOpen().catch(() => {});
     return;
   }
   const txt = MISSING_SONGS.map((m) => `${m.song} - ${m.artist}`).join("\n");
@@ -996,8 +1405,11 @@ function download(name, content) {
 
 /* ---------- Init ---------- */
 if (REAL) {
+  // En Electron la app ES la ventana: sin marco fingido ni fondo de demo.
+  document.body.classList.add("is-real");
   initReal();
 } else {
+  $("pageNote").textContent = "Prototipo de UI. Interacción simulada con datos de ejemplo. No conecta cuentas reales.";
   selectRoute("st");
   updateDock();
 

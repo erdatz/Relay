@@ -54,6 +54,20 @@ const PYTHON = fs.existsSync(path.join(PROJECT_ROOT, ".venv", "Scripts", "python
     ? path.join(PROJECT_ROOT, ".venv", "bin", "python")
     : "python";
 
+// Los modos QA (--shot / --env) solo se activan con RELAY_QA=1 explícito.
+const QA_ENABLED = process.env.RELAY_QA === "1";
+
+/* Directorio de sesión de la app (política de credenciales):
+   los caches de Spotify y las sesiones de Tidal viven acá durante la
+   corrida y se borran al cerrar la app (RELAY_SESSION_DIR). */
+let sessionDirCache = null;
+function sessionDir() {
+  if (!sessionDirCache) {
+    sessionDirCache = path.join(app.getPath("userData"), "sessions");
+  }
+  return sessionDirCache;
+}
+
 let mainWindow = null;
 let activeChild = null; // proceso python en curso (auth o sync)
 
@@ -66,17 +80,32 @@ function createWindow() {
     minHeight: 700,
     backgroundColor: "#080809",
     autoHideMenuBar: true,
-    title: "Relay - Spotify a Tidal",
+    // Sin marco nativo: la titlebar de la UI es la barra de título real
+    // (drag + botones min/max/close ya funcionan vía IPC).
+    frame: false,
+    title: "Relay",
     webPreferences: {
       preload: path.join(__dirname, "preload.js"),
       contextIsolation: true,
       nodeIntegration: false,
+      sandbox: true,
+      webSecurity: true,
     },
   });
   mainWindow.loadFile(DESKTOP_UI);
 
+  // Hardening: la ventana nunca navega fuera del HTML local; cualquier
+  // enlace externo (http/https) abre en el navegador del sistema.
+  mainWindow.webContents.setWindowOpenHandler(({ url }) => {
+    if (/^https?:\/\//i.test(url)) shell.openExternal(url);
+    return { action: "deny" };
+  });
+  mainWindow.webContents.on("will-navigate", (event, url) => {
+    if (url !== mainWindow.webContents.getURL()) event.preventDefault();
+  });
+
   // Modo captura para QA: --shot [archivo.png] [--route tt]
-  if (process.argv.includes("--shot")) {
+  if (QA_ENABLED && process.argv.includes("--shot")) {
     mainWindow.webContents.once("did-finish-load", () => {
       setTimeout(async () => {
         try {
@@ -88,7 +117,10 @@ function createWindow() {
             );
           }
           const img = await mainWindow.webContents.capturePage();
-          const dest = process.argv[process.argv.indexOf("--shot") + 1] || "shot-electron.png";
+          const dest = path.resolve(
+            __dirname,
+            process.argv[process.argv.indexOf("--shot") + 1] || "shot-electron.png"
+          );
           fs.writeFileSync(dest, img.toPNG());
           console.log("shot written:", dest);
         } catch (e) {
@@ -101,14 +133,28 @@ function createWindow() {
 }
 
 /* ---------- Utilidades ---------- */
-function runPython(args, { onLine, cwd = PROJECT_ROOT } = {}) {
+function runPython(args, { onLine, cwd = PROJECT_ROOT, timeoutMs = 0 } = {}) {
   return new Promise((resolve) => {
     const child = spawn(PYTHON, args, {
       cwd,
       windowsHide: true,
-      env: { ...process.env, PYTHONIOENCODING: "utf-8", PYTHONUTF8: "1" },
+      detached: process.platform !== "win32",
+      env: {
+        ...process.env,
+        PYTHONIOENCODING: "utf-8",
+        PYTHONUTF8: "1",
+        RELAY_SESSION_DIR: sessionDir(),
+      },
     });
     activeChild = child;
+    let timedOut = false;
+    const timer =
+      timeoutMs > 0
+        ? setTimeout(() => {
+            timedOut = true;
+            killChild(child);
+          }, timeoutMs)
+        : null;
 
     let buf = "";
     const pump = (chunk) => {
@@ -117,8 +163,22 @@ function runPython(args, { onLine, cwd = PROJECT_ROOT } = {}) {
       while ((idx = buf.indexOf("\n")) >= 0) {
         const line = buf.slice(0, idx).replace(/\r$/, "");
         buf = buf.slice(idx + 1);
-        if (line.includes("\r") && line.includes("%|")) continue; // barra tqdm
+        if (line.includes("\r")) {
+          // La barra tqdm se sobreescribe con \r: conservar solo lo
+          // posterior al último \r (puede arrastrar el SUMMARY en el mismo
+          // chunk — descartarlo rompería el contrato D2).
+          const tail = line.slice(line.lastIndexOf("\r") + 1);
+          if (!tail.trim() || tail.includes("%|")) continue;
+          if (onLine) onLine(tail);
+          continue;
+        }
         if (onLine) onLine(line);
+      }
+      // Barras de progreso que solo usan \r (sin \n) nunca deben
+      // acumularse: conservamos solo lo posterior al último \r.
+      const lastCr = buf.lastIndexOf("\r");
+      if (lastCr >= 0 && buf.includes("%|")) {
+        buf = buf.slice(lastCr + 1);
       }
     };
     child.stdout.on("data", pump);
@@ -127,23 +187,69 @@ function runPython(args, { onLine, cwd = PROJECT_ROOT } = {}) {
     child.on("error", (err) => resolve({ ok: false, code: -1, error: err.message }));
     child.on("close", (code) => {
       if (activeChild === child) activeChild = null;
+      if (timer) clearTimeout(timer);
       if (buf.trim() && onLine) onLine(buf.trim());
-      resolve({ ok: code === 0, code });
+      resolve(
+        timedOut
+          ? {
+              ok: false,
+              code: code ?? -1,
+              error: `El proceso no respondió en ${Math.round(timeoutMs / 1000)}s`,
+            }
+          : { ok: code === 0, code }
+      );
     });
   });
 }
 
+/* Envío seguro al renderer: nunca hacer .send() sobre un webContents
+   destruido (cerrar la ventana a mitad de auth/sync no debe crashear
+   el proceso principal). */
+function sendToRenderer(event, channel, payload) {
+  if (!event.sender.isDestroyed()) {
+    event.sender.send(channel, payload);
+  }
+}
+
+/* Mata el proceso Python y su árbol: en Windows taskkill /T cubre los
+   subprocesos que el CLI haya spawnado (child.kill() solo mata el
+   directo); en POSIX el spawn usa detached:true y -pid mata el grupo. */
+function killChild(child) {
+  if (!child || child.killed) return;
+  if (process.platform === "win32") {
+    try {
+      spawn("taskkill", ["/pid", String(child.pid), "/T", "/F"]);
+    } catch { /* best effort */ }
+  } else {
+    try {
+      process.kill(-child.pid, "SIGKILL");
+    } catch { /* best effort */ }
+  }
+  try { child.kill(); } catch { /* best effort */ }
+}
+
 /* ---------- IPC: listado real de playlists de YouTube Music ---------- */
+const PLAYLIST_RE = /^\s*(★| )\s+(\S+)\s+(\d+)\s+tracks?\s+(.+)$/;
+
 ipcMain.handle("list:ytmusic", async () => {
+  if (activeChild) return { ok: false, error: "Ya hay un proceso en curso" };
   const lines = [];
   const result = await runPython(["-m", "spotify_to_tidal", "--ytmusic-list"], {
+    timeoutMs: 3 * 60 * 1000,
     onLine: (line) => lines.push(line),
   });
-  if (!result.ok) return { ok: false, error: `Código ${result.code}` };
+  if (!result.ok) {
+    // El mensaje real del CLI (stderr) llega dentro de `lines`; usarlo como detalle.
+    const detail = lines.find((l) => l.trim() && !PLAYLIST_RE.test(l)) || result.error;
+    return {
+      ok: false,
+      error: detail ? `Código ${result.code}: ${detail}` : `Código ${result.code}`,
+    };
+  }
 
   const items = [];
   for (const line of lines) {
-    const m = line.match(/^\s*(★| )\s+(\S+)\s+(\d+)\s+tracks?\s+(.+)$/);
+    const m = line.match(PLAYLIST_RE);
     if (m) {
       items.push({
         id: m[2],
@@ -179,15 +285,20 @@ function envSnapshot() {
 
   let dirEntries = [];
   try {
-    dirEntries = fs.readdirSync(PROJECT_ROOT);
+    dirEntries = [
+      ...fs.readdirSync(PROJECT_ROOT),
+      ...fs.readdirSync(sessionDir()),
+    ];
   } catch { dirEntries = []; }
   const sessions = TidalCopy.checkSessions({
-    exists: (f) => fs.existsSync(path.join(PROJECT_ROOT, f)),
+    exists: (f) =>
+      fs.existsSync(path.join(sessionDir(), f)) ||
+      fs.existsSync(path.join(PROJECT_ROOT, f)),
     dirEntries,
   });
 
   return {
-    pythonOk: PYTHON !== "python" || true, // "python" en PATH se da por buena
+    pythonOk: PYTHON !== "python", // false si no hay .venv del proyecto
     pythonPath: PYTHON,
     configPath,
     spotifyOk,
@@ -216,6 +327,7 @@ function configKeys() {
 
 /* ---------- IPC: autenticación real ---------- */
 ipcMain.handle("auth:start", async (event, service, options) => {
+  if (activeChild) return { ok: false, error: "Ya hay un proceso en curso" };
   const snippets = {
     spotify: [
       "-c",
@@ -231,10 +343,13 @@ ipcMain.handle("auth:start", async (event, service, options) => {
   };
   if (!snippets[service]) return { ok: false, error: "Servicio desconocido" };
 
+  let lastLine = null;
   const result = await runPython(snippets[service], {
+    timeoutMs: 5 * 60 * 1000,
     onLine: (line) => {
       if (line.includes("AUTH_OK")) return;
-      event.sender.send("auth:line", line);
+      lastLine = line;
+      sendToRenderer(event, "auth:line", line);
     },
   });
   if (result.ok && service === "ytmusic") {
@@ -245,7 +360,55 @@ ipcMain.handle("auth:start", async (event, service, options) => {
   }
   return result.ok
     ? { ok: true, error: null }
-    : { ok: false, error: `El proceso terminó con código ${result.code}` };
+    : {
+        ok: false,
+        error: result.error || `El proceso terminó con código ${result.code}`,
+        detail: lastLine,
+      };
+});
+
+/* ---------- IPC: cierre de sesión por servicio ----------
+   Borra los archivos de sesión/oauth de una cuenta. Nunca toca
+   config.yml (las credenciales de la app de desarrollador se
+   conservan; solo se pierde la sesión autorizada). */
+ipcMain.handle("auth:logout", (event, service, options) => {
+  const account = options && options.account;
+  let files = [];
+  if (service === "spotify") {
+    // spotipy cachea el token en .cache-<usuario>; el .cache.db de
+    // match-failures empieza por ".cache." (sin guion) y no se toca.
+    try {
+      const both = [PROJECT_ROOT, sessionDir()];
+      for (const base of both) {
+        for (const n of fs.readdirSync(base)) {
+          if (n.startsWith(".cache-")) files.push(path.join(base, n));
+        }
+      }
+    } catch {
+      files = [];
+    }
+  } else if (service === "tidal") {
+    const name = TidalCopy.sessionFileForAccount(account);
+    files = [path.join(PROJECT_ROOT, name), path.join(sessionDir(), name)];
+  } else if (service === "ytmusic") {
+    files = [".ytmusic_headers.json", "oauth.json"];
+  } else {
+    return { ok: false, error: "Servicio desconocido" };
+  }
+
+  const removed = [];
+  for (const f of files) {
+    const full = path.isAbsolute(f) ? f : path.join(PROJECT_ROOT, f);
+    try {
+      if (fs.existsSync(full)) {
+        fs.unlinkSync(full);
+        removed.push(f);
+      }
+    } catch (e) {
+      return { ok: false, error: `No se pudo borrar ${f}: ${e.message}`, removed };
+    }
+  }
+  return { ok: true, removed };
 });
 
 /* ---------- IPC: sincronización real ---------- */
@@ -269,14 +432,29 @@ function parseSummaryLine(line) {
 
 ipcMain.handle("sync:start", async (event, req) => {
   const { route, options } = req || {};
-  event.sender.send("sync:started", { route });
+  if (typeof route !== "string" || !options || typeof options !== "object") {
+    return { ok: false, error: "Solicitud de sincronización inválida" };
+  }
+  if (activeChild) return { ok: false, error: "Ya hay un proceso en curso" };
 
   const jobs = [];
   if (route === "st") {
-    if (options.mode === "uri" && options.uri) jobs.push(["-m", "spotify_to_tidal", "--uri", options.uri]);
-    else jobs.push(["-m", "spotify_to_tidal", ...(SYNC_FLAGS[options.mode] || [])]);
+    if (options.mode === "uri") {
+      if (typeof options.uri !== "string" || !options.uri) return { ok: false, error: "Falta la URI a sincronizar" };
+      jobs.push(["-m", "spotify_to_tidal", "--uri", options.uri]);
+    } else if (SYNC_FLAGS[options.mode]) {
+      jobs.push(["-m", "spotify_to_tidal", ...SYNC_FLAGS[options.mode]]);
+    } else {
+      // Fail closed: un modo desconocido (o "uri" sin valor) no debe
+      // disparar la sincronización completa por defecto.
+      return { ok: false, error: `Modo de sincronización desconocido: ${options.mode}` };
+    }
   } else if (route === "yt") {
+    if (!Array.isArray(options.playlists)) {
+      return { ok: false, error: "Lista de playlists inválida" };
+    }
     for (const id of options.playlists || []) {
+      if (typeof id !== "string" || !id) continue;
       if (id === "LM") jobs.push(["-m", "spotify_to_tidal", "--ytmusic-liked"]);
       else jobs.push(["-m", "spotify_to_tidal", "--ytmusic-sync", id]);
     }
@@ -296,16 +474,16 @@ ipcMain.handle("sync:start", async (event, req) => {
   const elapsedSeconds = () => Math.round((Date.now() - startedAt) / 1000);
   let lastSummary = null;
   for (const [i, args] of jobs.entries()) {
-    if (jobs.length > 1) event.sender.send("sync:line", `[${i + 1}/${jobs.length}]`);
+    if (jobs.length > 1) sendToRenderer(event, "sync:line", `[${i + 1}/${jobs.length}]`);
     const result = await runPython(args, {
       onLine: (line) => {
         const summary = parseSummaryLine(line);
         if (summary) lastSummary = summary;
-        event.sender.send("sync:line", line);
+        sendToRenderer(event, "sync:line", line);
       },
     });
     if (!result.ok) {
-      event.sender.send("sync:exit", {
+      sendToRenderer(event, "sync:exit", {
         ok: false,
         code: result.code,
         error: result.error || `El proceso terminó con código ${result.code}`,
@@ -316,7 +494,7 @@ ipcMain.handle("sync:start", async (event, req) => {
     }
   }
 
-  event.sender.send("sync:exit", {
+  sendToRenderer(event, "sync:exit", {
     ok: true,
     code: 0,
     summary: lastSummary,
@@ -327,7 +505,7 @@ ipcMain.handle("sync:start", async (event, req) => {
 
 ipcMain.handle("sync:cancel", () => {
   if (activeChild && !activeChild.killed) {
-    activeChild.kill();
+    killChild(activeChild);
     return { ok: true };
   }
   return { ok: false };
@@ -365,12 +543,14 @@ ipcMain.on("win:close", () => mainWindow?.close());
 
 /* ---------- Arranque ---------- */
 app.whenReady().then(() => {
+  // Sesión efímera: limpia restos de una corrida anterior y recrea el dir.
+  fs.rmSync(sessionDir(), { recursive: true, force: true });
+  fs.mkdirSync(sessionDir(), { recursive: true });
+
   // Modo diagnóstico: --env imprime el estado del entorno y sale
-  if (process.argv.includes("--env")) {
-    app.whenReady().then(() => {
-      console.log(JSON.stringify({ ...envSnapshot(), configKeys: configKeys() }, null, 2));
-      app.exit(0);
-    });
+  if (QA_ENABLED && process.argv.includes("--env")) {
+    console.log(JSON.stringify({ ...envSnapshot(), configKeys: configKeys() }, null, 2));
+    app.exit(0);
     return;
   }
 
@@ -378,6 +558,11 @@ app.whenReady().then(() => {
   app.on("activate", () => {
     if (BrowserWindow.getAllWindows().length === 0) createWindow();
   });
+});
+
+app.on("will-quit", () => {
+  if (activeChild && !activeChild.killed) killChild(activeChild);
+  fs.rmSync(sessionDir(), { recursive: true, force: true });
 });
 
 app.on("window-all-closed", () => {

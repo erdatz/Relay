@@ -4,8 +4,8 @@
    + acumulación por playlist (D5, REQ-103).
 
    Separado de app.js a propósito: este módulo no toca el DOM, así
-   que se puede verificar con node sin harness de UI (manual script:
-   qa/slice-c-parser-qa.cjs). En el navegador expone window.SummaryParser.
+   que se puede verificar con node sin harness de UI. En el navegador
+   expone window.SummaryParser.
    ============================================================ */
 
 "use strict";
@@ -17,8 +17,10 @@
     root.SummaryParser = factory();
   }
 })(typeof self !== "undefined" ? self : this, function () {
-  const SUMMARY_RE = /^SUMMARY (.+)$/;
-  const BANNER_RE = /^\[(\d+)\/(\d+)\]$/;
+  // [^\r\n]+ en vez de .+ : el módulo es verificable con node, y un
+  // consumidor directo puede pasar líneas con terminación \r\n.
+  const SUMMARY_RE = /^SUMMARY ([^\r\n]+)\r?$/;
+  const BANNER_RE = /^\[(\d+)\/(\d+)\]\r?$/;
   // Fallback legacy (CLIs antiguos sin SUMMARY): los mismos regex que
   // app.js usaba, ahora convertidos al mismo modelo de buckets (D4).
   const ANALYZE_RE = /Analyzed \d+ tracks in [\d.]+s?: (\d+) matched, (\d+) not found/;
@@ -54,18 +56,22 @@
     let total = 0;
     let not_found = 0;
     let elapsed = 0;
+    let complete = true;
     const keys = Object.keys(stats.jobs);
     for (const key of keys) {
       const job = stats.jobs[key];
       matched += job.matched;
       total += job.total;
       not_found += job.not_found;
-      if (job.rate > 0 && job.matched > 0) elapsed += job.matched / job.rate;
+      if (job.matched > 0) {
+        if (job.rate > 0) elapsed += job.matched / job.rate;
+        else complete = false; // un job sin rate invalida la mezcla
+      }
     }
     stats.matched = matched;
     stats.total = total;
     stats.not_found = not_found;
-    stats.rate = elapsed > 0 ? matched / elapsed : 0;
+    stats.rate = complete && elapsed > 0 ? matched / elapsed : 0;
     stats.playlists = keys.length;
   }
 

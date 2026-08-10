@@ -15,6 +15,7 @@ contextBridge.exposeInMainWorld("relay", {
 
   // Autenticación
   authStart: (service, options) => ipcRenderer.invoke("auth:start", service, options),
+  authLogout: (service, options) => ipcRenderer.invoke("auth:logout", service, options),
   onAuthLine: (cb) => {
     const h = (_e, line) => cb(line);
     ipcRenderer.on("auth:line", h);

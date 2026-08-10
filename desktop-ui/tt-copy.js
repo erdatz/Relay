@@ -8,8 +8,7 @@
    - chequeo per-account del entorno (REQ-107/D8).
 
    Módulo puro: no toca DOM ni fs. main.js lo usa (CommonJS) y el
-   renderer lo carga como script clásico (window.TidalCopy). Verificado
-   por qa/slice-b-qa.cjs (node, sin harness de UI).
+   renderer lo carga como script clásico (window.TidalCopy).
    ============================================================ */
 
 "use strict";

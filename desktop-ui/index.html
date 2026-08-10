@@ -2,17 +2,15 @@
 <html lang="es">
 <head>
 <meta charset="utf-8">
+<meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'self'; style-src 'self'; img-src 'self' data:; font-src 'self'; connect-src 'none'; base-uri 'none'; form-action 'none'">
 <meta name="viewport" content="width=device-width, initial-scale=1">
-<title>Relay - Tu música, de Spotify a Tidal</title>
-<!-- Prototipo local. En producción auto-hospedar las fuentes (next/font o @font-face). -->
-<link rel="preconnect" href="https://fonts.googleapis.com">
-<link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
-<link href="https://fonts.googleapis.com/css2?family=Space+Grotesk:wght@400;500;600;700&family=JetBrains+Mono:wght@400;500;600&display=swap" rel="stylesheet">
+<title>Relay</title>
+<!-- Fuentes locales pendientes; styles.css usa una pila de fallback del sistema. -->
 <link rel="stylesheet" href="styles.css">
 </head>
 <body>
 
-<div class="desktop" role="application" aria-label="Relay">
+<div class="desktop" aria-label="Relay">
 
   <!-- ============ BARRA DE TITULO (en Electron: controles funcionales) ============ -->
   <header class="titlebar">
@@ -44,20 +42,28 @@
     <nav class="stepper" aria-label="Progreso">
       <ol class="stepper__list">
         <li class="stepper__item is-active" data-stepnav="1">
-          <span class="stepper__num">01</span>
-          <span class="stepper__label">Conectar</span>
+          <button class="stepper__btn" type="button">
+            <span class="stepper__num">01</span>
+            <span class="stepper__label">Conectar</span>
+          </button>
         </li>
         <li class="stepper__item" data-stepnav="2">
-          <span class="stepper__num">02</span>
-          <span class="stepper__label" id="stepperLabel2">Seleccionar</span>
+          <button class="stepper__btn" type="button">
+            <span class="stepper__num">02</span>
+            <span class="stepper__label" id="stepperLabel2">Seleccionar</span>
+          </button>
         </li>
         <li class="stepper__item" data-stepnav="3">
-          <span class="stepper__num">03</span>
-          <span class="stepper__label">Sincronizar</span>
+          <button class="stepper__btn" type="button">
+            <span class="stepper__num">03</span>
+            <span class="stepper__label">Sincronizar</span>
+          </button>
         </li>
         <li class="stepper__item" data-stepnav="4">
-          <span class="stepper__num">04</span>
-          <span class="stepper__label">Resultados</span>
+          <button class="stepper__btn" type="button">
+            <span class="stepper__num">04</span>
+            <span class="stepper__label">Resultados</span>
+          </button>
         </li>
       </ol>
     </nav>
@@ -86,7 +92,7 @@
           </span>
           <span class="route-tile__name">Spotify → Tidal</span>
           <span class="route-tile__desc">Playlists y favoritos</span>
-          <span class="route-tile__badge">Más usada</span>
+          <span class="route-tile__badge">Recomendada</span>
         </button>
 
         <button class="route-tile" role="radio" aria-checked="false" data-route="yt">
@@ -146,6 +152,7 @@
             </div>
             <div class="provider-card__foot">
               <button class="btn btn--secondary btn--block" id="btnConnectSpotify">Conectar con Spotify</button>
+              <button class="link-btn provider-card__logout" id="btnLogoutSpotify" hidden>Desconectar</button>
             </div>
           </div>
 
@@ -162,6 +169,7 @@
             </div>
             <div class="provider-card__foot">
               <button class="btn btn--secondary btn--block" id="btnConnectYouTube">Conectar con YouTube Music</button>
+              <button class="link-btn provider-card__logout" id="btnLogoutYouTube" hidden>Desconectar</button>
             </div>
           </div>
 
@@ -184,44 +192,47 @@
             </div>
             <div class="provider-card__foot">
               <button class="btn btn--secondary btn--block" id="btnConnectTidal">Conectar con Tidal</button>
+              <button class="link-btn provider-card__logout" id="btnLogoutTidal" hidden>Desconectar</button>
             </div>
           </div>
 
-          <div class="provider-card" id="cardTidalSource" hidden>
+          <div class="provider-card provider-card--source" id="cardTidalSource" hidden>
             <div class="provider-card__top">
               <svg class="provider-card__logo" width="34" height="34" viewBox="0 0 34 34" aria-hidden="true">
                 <circle cx="17" cy="17" r="13" fill="none" stroke="currentColor" stroke-width="1.5" opacity="0.55"/>
                 <circle cx="17" cy="17" r="3.4" fill="currentColor"/>
               </svg>
               <div>
-                <h2>Tidal · Origen</h2>
+                <h2>Tidal · Cuenta origen</h2>
                 <p class="provider-card__state" id="stateTidalSource" data-state="off">No conectado</p>
               </div>
             </div>
             <div class="provider-card__foot">
               <button class="btn btn--secondary btn--block" id="btnConnectTidalSource">Conectar cuenta origen</button>
+              <button class="link-btn provider-card__logout" id="btnLogoutTidalSource" hidden>Desconectar</button>
             </div>
           </div>
 
-          <div class="provider-card" id="cardTidalTarget" hidden>
+          <div class="provider-card provider-card--target" id="cardTidalTarget" hidden>
             <div class="provider-card__top">
               <svg class="provider-card__logo" width="34" height="34" viewBox="0 0 34 34" aria-hidden="true">
                 <circle cx="17" cy="17" r="13" fill="none" stroke="currentColor" stroke-width="1.5" opacity="0.55"/>
                 <circle cx="17" cy="17" r="3.4" fill="currentColor"/>
               </svg>
               <div>
-                <h2>Tidal · Destino</h2>
+                <h2>Tidal · Cuenta destino</h2>
                 <p class="provider-card__state" id="stateTidalTarget" data-state="off">No conectado</p>
               </div>
             </div>
             <div class="provider-card__foot">
               <button class="btn btn--secondary btn--block" id="btnConnectTidalTarget">Conectar cuenta destino</button>
+              <button class="link-btn provider-card__logout" id="btnLogoutTidalTarget" hidden>Desconectar</button>
             </div>
           </div>
         </div>
       </div>
 
-      <p class="privacy-note">Sin credenciales guardadas: la autorización expira al cerrar la app.</p>
+      <p class="privacy-note">Las sesiones de Spotify y Tidal expiran al cerrar la app. La de YouTube Music queda guardada en este equipo; puedes cerrarla cuando quieras con «Desconectar».</p>
     </section>
 
     <!-- ============ PANTALLA 2: SELECCIONAR ============ -->
@@ -234,7 +245,7 @@
       <div class="tt-source-block" id="ttSourceBlock" hidden>
         <label class="field-label" for="ttSourceSelect">Playlist de la cuenta origen</label>
         <select class="field-input" id="ttSourceSelect">
-          <option value="Favorites / Tracks">Favoritos (toda tu biblioteca)</option>
+          <option id="ttFavoritesOption" value="Favorites / Tracks">Favoritos (toda tu biblioteca)</option>
           <option value="__custom__">Otra playlist…</option>
         </select>
         <input class="field-input" id="ttSourceCustom" type="text" placeholder="Nombre de la playlist en la cuenta origen" hidden>
@@ -244,7 +255,7 @@
       <div class="name-block" id="nameBlock" hidden>
         <label class="field-label" for="playlistName">Playlist en la cuenta destino</label>
         <input class="field-input" id="playlistName" type="text" value="Mis favoritos" maxlength="60" spellcheck="false">
-        <p class="field-hint" id="nameHint">Se copiarán 342 favoritos. La playlist se crea o actualiza en cada ejecución.</p>
+        <p class="field-hint" id="nameHint">Se copiarán 342 favoritos. La playlist se crea o actualiza en cada sincronización.</p>
       </div>
 
       <!-- Modo real (Electron): alcance del sync de Spotify -->
@@ -272,22 +283,58 @@
             </span>
           </label>
         </div>
-        <input class="field-input" id="stUriInput" type="text" placeholder="spotify:playlist:1ABCDEqsABCD6EaABCDa0a" hidden>
-        <p class="field-hint" id="stUriHint" hidden>Por ejemplo: spotify:playlist:1ABCDEqsABCD6EaABCDa0a</p>
+        <input class="field-input" id="stUriInput" type="text" placeholder="spotify:playlist:1ABCDEqsABCD6EaABCDa0a" aria-label="Enlace o ID de la playlist de Spotify" hidden>
+        <p class="field-hint" id="stUriHint" hidden>Pega el enlace o el ID de la playlist de Spotify.</p>
+        <p class="field-hint field-hint--error" id="stUriError" hidden>Ese enlace no parece una playlist de Spotify.</p>
+      </div>
+
+      <div class="selection-summary" id="selectionSummary" aria-live="polite">
+        <strong id="selectionSummaryTitle">Alcance seleccionado</strong>
+        <span id="selectionSummaryText">0 playlists · 0 canciones</span>
       </div>
 
       <div class="select-tools" id="selectTools">
+        <div class="playlist-error" id="playlistError" hidden role="alert">
+          <p>No se pudieron cargar tus playlists.</p>
+          <button class="btn btn--secondary btn--sm" id="btnRetryPlaylists" type="button">Reintentar</button>
+        </div>
+        <div class="playlist-empty" id="playlistEmpty" hidden>
+          <p>No tienes playlists disponibles en esta cuenta.</p>
+          <span>Vuelve a conectar la cuenta si esperabas encontrar alguna.</span>
+        </div>
         <div class="skeleton" id="playlistSkeleton" aria-hidden="true">
-          <div class="skeleton__row" style="animation-delay:0ms"></div>
-          <div class="skeleton__row" style="animation-delay:90ms"></div>
-          <div class="skeleton__row" style="animation-delay:180ms"></div>
-          <div class="skeleton__row" style="animation-delay:270ms"></div>
+          <div class="skeleton__row"></div>
+          <div class="skeleton__row"></div>
+          <div class="skeleton__row"></div>
+          <div class="skeleton__row"></div>
         </div>
         <ul class="playlist-list" id="playlistList" hidden></ul>
         <div class="select-tools__actions" id="selectActions" hidden>
           <button class="link-btn" id="btnSelectAll">Seleccionar todo</button>
           <button class="link-btn" id="btnSelectNone">Ninguna</button>
         </div>
+      </div>
+    </section>
+
+    <!-- ============ REVISIÓN PREVIA (modal) ============ -->
+    <div class="review-backdrop" id="reviewBackdrop" hidden></div>
+    <section class="review-panel" id="reviewPanel" role="dialog" aria-modal="true" aria-labelledby="reviewTitle" hidden>
+      <div class="review-panel__head">
+        <h2 id="reviewTitle">Revisa el alcance</h2>
+        <button class="review-panel__close" id="btnReviewCancel" type="button" aria-label="Cerrar la revisión">Cerrar</button>
+      </div>
+      <dl class="review-list">
+        <div><dt>Ruta</dt><dd id="reviewRoute"></dd></div>
+        <div><dt>Origen</dt><dd id="reviewOrigin"></dd></div>
+        <div><dt>Destino</dt><dd id="reviewDestination"></dd></div>
+        <div><dt>Playlists</dt><dd id="reviewPlaylists"></dd></div>
+        <div><dt>Canciones</dt><dd id="reviewSongs"></dd></div>
+        <div id="reviewTargetRow" hidden><dt>Playlist destino</dt><dd id="reviewTarget"></dd></div>
+      </dl>
+      <p class="review-panel__note">Las playlists existentes se crean o actualizan según el comportamiento actual.</p>
+      <div class="review-panel__actions">
+        <button class="btn btn--ghost" id="btnReviewBack" type="button">Volver a seleccionar</button>
+        <button class="btn btn--primary" id="btnReviewConfirm" type="button">Confirmar y sincronizar</button>
       </div>
     </section>
 
@@ -299,12 +346,12 @@
       </div>
 
       <div class="sync-stage">
-        <div class="ring" id="ring" role="img" aria-label="Progreso de la sincronización">
+        <div class="ring" id="ring">
           <svg class="ring__svg" width="176" height="176" viewBox="0 0 176 176">
             <circle class="ring__track" cx="88" cy="88" r="78" fill="none" stroke-width="3"/>
             <circle class="ring__bar" id="ringBar" cx="88" cy="88" r="78" fill="none" stroke-width="3" stroke-linecap="round" stroke-dasharray="490.1" stroke-dashoffset="490.1"/>
           </svg>
-          <div class="ring__center">
+          <div class="ring__center" aria-live="polite" aria-atomic="true">
             <span class="ring__pct" id="ringPct">0%</span>
             <span class="ring__count" id="ringCount">0 / 0 pistas</span>
           </div>
@@ -325,7 +372,17 @@
           </div>
         </div>
 
-        <div class="log" id="syncLog" aria-live="polite" aria-label="Registro de la sincronización"></div>
+        <div class="log-block">
+          <button class="log-toggle" id="btnLogToggle" type="button" aria-expanded="false" aria-controls="syncLog">
+            <span id="logToggleLabel">Ver registro</span>
+            <svg class="log-toggle__chevron" width="10" height="10" viewBox="0 0 10 10" aria-hidden="true">
+              <path d="M1.5 3.5 5 7l3.5-3.5" fill="none" stroke="currentColor" stroke-width="1.4" stroke-linecap="round" stroke-linejoin="round"/>
+            </svg>
+          </button>
+          <div class="log" id="syncLog" hidden aria-live="polite" aria-label="Registro de la sincronización"></div>
+        </div>
+
+        <p class="sync-note">Todo ocurre en tu máquina: nada se sube a un servidor.</p>
 
         <div class="sync-actions">
           <button class="btn btn--ghost" id="btnCancelSync">Cancelar</button>
@@ -337,9 +394,11 @@
     <!-- ============ PANTALLA 4: RESULTADOS ============ -->
     <section class="screen" data-step="4" hidden>
       <div class="screen__head">
-        <h1>Listo</h1>
-        <p class="screen__sub">Tus playlists ya están en Tidal. Esto es lo que pasó.</p>
+        <h1 id="resultTitle">Resultados</h1>
+        <p class="screen__sub" id="resultSummary">Resumen de esta sincronización.</p>
       </div>
+
+      <div class="result-status" id="resultStatus" role="status" aria-live="polite">Estado: pendiente</div>
 
       <div class="result-hero">
         <span class="result-hero__big" id="resultBig">0 / 0</span>
@@ -367,26 +426,29 @@
 
       <div class="tt-result" id="ttBlock" hidden>
         <div class="missing__head">
-          <h3>Tu playlist</h3>
+          <h2>Tu playlist</h2>
         </div>
         <ul class="missing__list">
           <li class="missing__item">
             <span class="missing__song" id="ttPlaylistName">Mis favoritos</span>
-            <span class="missing__artist">Se actualiza en cada ejecución</span>
+            <span class="missing__artist">Se actualiza en cada sincronización</span>
           </li>
         </ul>
       </div>
 
       <div class="missing" id="missingBlock">
         <div class="missing__head">
-          <h3>No encontradas en Tidal</h3>
+          <div>
+            <h2>No encontradas en Tidal</h2>
+            <p class="missing__count" id="missingCount"></p>
+          </div>
           <div class="missing__exports">
             <button class="btn btn--secondary btn--sm" id="btnExportCsv">Exportar CSV</button>
             <button class="btn btn--secondary btn--sm" id="btnExportTxt">Exportar TXT</button>
           </div>
         </div>
         <ul class="missing__list" id="missingList"></ul>
-        <p class="missing__hint">Exporta la lista y usa <code>reimport</code> para reintentarlas más tarde.</p>
+        <p class="missing__hint">La lista queda guardada en un archivo en tu equipo, por si quieres reintentar estas canciones más tarde.</p>
       </div>
     </section>
 
@@ -401,7 +463,7 @@
   </div>
 </div>
 
-<p class="page-note" id="pageNote">Prototipo de UI. Interacción simulada con datos de ejemplo. No conecta cuentas reales.</p>
+<p class="page-note" id="pageNote"></p>
 
 <script src="summary-parser.js"></script>
 <script src="tt-copy.js"></script>
