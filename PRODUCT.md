@@ -45,15 +45,15 @@ Restricciones:
 
 - Nombre del producto: **Relay** (`productName` en `electron/package.json`, título de ventana y cabecera de la UI). El repo y el CLI conservan el nombre `spotify_to_tidal`.
 - Idioma de la UI: español únicamente (confirmado por el usuario). El README técnico está en inglés.
-- Copy de privacidad ya comprometido y vigente en la UI: «Todo ocurre en tu máquina: nada se sube a un servidor» y «Sin credenciales guardadas: la autorización expira al cerrar la app».
+- Copy de privacidad ya comprometido y vigente en la UI: «Todo ocurre en tu máquina: nada se sube a un servidor» y «Tu sesión queda guardada en este equipo. Puedes cerrarla cuando quieras con Desconectar» (el logout por servicio es parte del flujo, F2).
 - Tono del copy: español llano, directo, sin jerga técnica innecesaria («Conecta las cuentas», «Elige qué mover», «Listo»).
 
 ## Evidence on Hand
 
 - `README.md`: documentación completa del CLI (rutas, configuración, troubleshooting).
 - `electron/package.json` (Relay 0.1.0), `electron/main.js`: bridge IPC real al CLI (env check, auth, sync, export) y `preload.js`.
-- `desktop-ui/`: `index.html`, `app.js`, `styles.css` — la UI completa de 4 pasos; capturas `shot-*.png` de estados anteriores.
-- `src/spotify_to_tidal/`: arquitectura por capas (domain / providers / services / infrastructure / config / cli / scripts) con tests en `tests/` (unit + integration, pytest) y scripts de QA en `qa/`.
+- `desktop-ui/`: `index.html`, `app.js`, `styles.css`, `summary-parser.js`, `tt-copy.js` — la UI completa de 4 pasos (la limpieza F4 eliminó las capturas de estados anteriores).
+- `src/spotify_to_tidal/`: arquitectura por capas (domain / providers / services / infrastructure / config / cli / scripts) con tests en `tests/` (unit + integration, pytest).
 - No hay testimonios, clientes, prensa ni métricas de uso. No fabricar ninguno.
 
 ## Product Principles
