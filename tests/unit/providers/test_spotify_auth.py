@@ -36,6 +36,7 @@ def test_open_spotify_session_builds_client_with_oauth(mocker):
         redirect_uri="http://127.0.0.1/",
         requests_timeout=2,
         open_browser=True,
+        cache_path=f".cache-{config['username']}",
     )
     mock_spotify.assert_called_once_with(oauth_manager=mock_oauth.return_value)
     assert session is mock_spotify.return_value

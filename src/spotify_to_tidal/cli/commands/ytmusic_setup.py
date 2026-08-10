@@ -2,7 +2,10 @@
 
 from __future__ import annotations
 
+import getpass
 import sys
+
+from spotify_to_tidal.infrastructure.session_paths import chmod_private
 
 __all__ = ["run_browser_setup", "run_oauth"]
 
@@ -30,7 +33,7 @@ def run_oauth(ctx) -> None:
             "and Client Secret."
         )
         client_id = input("Enter Client ID: ").strip()
-        client_secret = input("Enter Client Secret: ").strip()
+        client_secret = getpass.getpass("Enter Client Secret: ").strip()
     if not client_id or not client_secret:
         sys.exit("Client ID and Client Secret cannot be empty.")
 
@@ -42,11 +45,12 @@ def run_oauth(ctx) -> None:
             filepath="oauth.json",
             open_browser=True,
         )
+        chmod_private("oauth.json")
     except Exception as e:
         sys.exit(f"OAuth setup failed: {e}")
 
     print("\nOAuth setup complete! Saved to oauth.json.")
     print("You should now update config.yml under 'ytmusic' with:")
     print("  headers_file: oauth.json")
-    print(f"  client_id: {client_id}")
-    print(f"  client_secret: {client_secret}")
+    print("  client_id: <your Google Cloud client id>")
+    print("  client_secret: <your Google Cloud client secret>")

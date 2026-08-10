@@ -23,6 +23,8 @@ try:
 except ImportError:  # pragma: no cover
     YTMusic = None  # type: ignore[assignment]
 
+from spotify_to_tidal.infrastructure.session_paths import chmod_private
+
 __all__ = [
     "open_ytmusic_session",
     "clean_ytmusic_headers_file",
@@ -106,6 +108,7 @@ def clean_ytmusic_headers_file(
     if garbage and save_back:
         with path.open("w", encoding="utf-8") as f:
             json.dump(cleaned, f, ensure_ascii=True, indent=4, sort_keys=True)
+        chmod_private(str(path))
     return cleaned
 
 
@@ -131,6 +134,7 @@ def refresh_ytmusic_browser_auth(headers_file: str) -> None:
     headers["origin"] = origin
     with path.open("w", encoding="utf-8") as f:
         json.dump(headers, f, ensure_ascii=True, indent=4, sort_keys=True)
+    chmod_private(str(path))
 
 
 # ---------------------------------------------------------------------------

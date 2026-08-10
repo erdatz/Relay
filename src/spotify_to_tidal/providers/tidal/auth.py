@@ -8,13 +8,15 @@ import webbrowser
 import tidalapi
 import yaml
 
+from spotify_to_tidal.infrastructure.session_paths import chmod_private, resolve_session_path
+
 __all__ = ["open_tidal_session"]
 
 log = logging.getLogger(__name__)
 
 
 def open_tidal_session(
-    config: dict | None = None, session_file: str = ".session.yml"
+    config: dict | None = None, session_file: str | None = None
 ) -> tidalapi.Session:
     """Open or restore a Tidal OAuth session.
 
@@ -22,10 +24,11 @@ def open_tidal_session(
     2. Otherwise launch the OAuth flow and persist the new tokens to
        ``session_file``.
     """
+    session_file = resolve_session_path(session_file or ".session.yml")
     try:
-        with open(session_file, "r") as fh:
+        with open(session_file, "r", encoding="utf-8") as fh:
             previous = yaml.safe_load(fh)
-    except OSError:
+    except (OSError, yaml.YAMLError):
         previous = None
 
     session = tidalapi.Session(config=config) if config else tidalapi.Session()
@@ -49,7 +52,7 @@ def open_tidal_session(
     webbrowser.open(url)
     future.result()
 
-    with open(session_file, "w") as fh:
+    with open(session_file, "w", encoding="utf-8") as fh:
         yaml.dump(
             {
                 "session_id": session.session_id,
@@ -59,4 +62,5 @@ def open_tidal_session(
             },
             fh,
         )
+    chmod_private(session_file)
     return session
