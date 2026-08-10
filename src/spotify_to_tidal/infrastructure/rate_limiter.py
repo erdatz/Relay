@@ -3,8 +3,11 @@
 from __future__ import annotations
 
 import asyncio
-import datetime
+import logging
+import time
 from typing import Protocol
+
+log = logging.getLogger(__name__)
 
 
 class _RateLimiter(Protocol):
@@ -19,7 +22,16 @@ class NullRateLimiter:
 
 
 class AsyncRateLimiter:
-    """Leaky-bucket rate limiter built on top of :class:`asyncio.Semaphore`.
+    """Leaky-bucket rate limiter backed by an asyncio token bucket.
+
+    ``max_concurrency`` caps how many permits can be held at once and
+    ``rate_limit`` is the refill rate in permits per second; the bucket
+    never exceeds ``max_concurrency``. The background refill task
+    accumulates fractional tokens, so low rates (1-2 req/s) refill
+    correctly and a refill tick can never over-release — unlike the
+    legacy ``Semaphore`` + ``round()`` design, which deadlocked at low
+    rates and died with ``ValueError`` mid-sync (killing the refill task
+    and blocking every later ``acquire()`` forever).
 
     Usage::
 
@@ -32,31 +44,46 @@ class AsyncRateLimiter:
     at ``rate_limit`` items per second.
     """
 
+    # Refill tick: 50 ms. Plenty of precision for rate_limit >= 1; lower
+    # rates accumulate across ticks without issue.
+    _TICK_SECONDS = 0.05
+
     def __init__(self, max_concurrency: int = 10, rate_limit: int = 10) -> None:
         if max_concurrency <= 0 or rate_limit <= 0:
             raise ValueError("max_concurrency and rate_limit must be > 0")
         self.max_concurrency = max_concurrency
         self.rate_limit = rate_limit
-        self._semaphore = asyncio.Semaphore(max_concurrency)
+        self._tokens = float(max_concurrency)
+        self._condition = asyncio.Condition()
         self._refill_task: asyncio.Task | None = None
 
     async def acquire(self) -> None:
-        await self._semaphore.acquire()
+        async with self._condition:
+            while self._tokens < 1.0:
+                await self._condition.wait()
+            self._tokens -= 1.0
 
     async def _refill(self) -> None:
-        sleep_time = self.max_concurrency / self.rate_limit / 4
-        t0 = datetime.datetime.now()
+        t0 = time.monotonic()
         try:
             while True:
-                await asyncio.sleep(sleep_time)
-                t = datetime.datetime.now()
-                dt = (t - t0).total_seconds()
-                new_items = round(self.rate_limit * dt)
-                t0 = t
-                for _ in range(new_items):
-                    self._semaphore.release()
+                await asyncio.sleep(self._TICK_SECONDS)
+                now = time.monotonic()
+                dt = now - t0
+                t0 = now
+                async with self._condition:
+                    self._tokens = min(
+                        float(self.max_concurrency),
+                        self._tokens + self.rate_limit * dt,
+                    )
+                    if self._tokens >= 1.0:
+                        self._condition.notify_all()
         except asyncio.CancelledError:
             return
+        except Exception:  # noqa: BLE001
+            # El refill nunca debe morir en silencio: sin refill, todo
+            # acquire() esperaria para siempre.
+            log.error("Rate limiter refill task died", exc_info=True)
 
     def run(self) -> "_LimiterContext":
         return _LimiterContext(self)
@@ -73,4 +100,10 @@ class _LimiterContext:
     async def __aexit__(self, exc_type, exc, tb) -> None:
         if self._limiter._refill_task is not None:
             self._limiter._refill_task.cancel()
+            try:
+                await self._limiter._refill_task
+            except asyncio.CancelledError:
+                pass
+            except Exception:  # noqa: BLE001
+                pass
             self._limiter._refill_task = None
