@@ -5,6 +5,7 @@ from .patches import (
     add_multiple_tracks_to_playlist,
     clear_tidal_playlist,
     remove_indices_from_playlist,
+    remove_tracks_from_playlist,
     safe_reparse,
 )
 from .playlists import (

@@ -1,5 +1,7 @@
 """Tests for :mod:`spotify_to_tidal.providers.tidal.patches`."""
 
+import pytest
+
 from spotify_to_tidal.providers.tidal.patches import (
     add_multiple_tracks_to_playlist,
     clear_tidal_playlist,
@@ -95,3 +97,34 @@ def test_safe_reparse_gives_up_after_retries(mocker):
     )
     assert safe_reparse(playlist, retries=3) is False
     assert reparse.call_count == 3
+
+
+def test_remove_tracks_descending_chunks(mocker):
+    """Indices must be processed highest-first so earlier indices stay valid."""
+    from spotify_to_tidal.providers.tidal.patches import remove_tracks_from_playlist
+
+    playlist = _FakePlaylist(num_tracks=10)
+    mocker.patch.object(playlist, "_reparse", return_value=True)
+    remove = mocker.patch(
+        "spotify_to_tidal.providers.tidal.patches.remove_indices_from_playlist"
+    )
+
+    remove_tracks_from_playlist(playlist, [1, 5, 3], chunk_size=2)
+
+    calls = [c.args[1] for c in remove.call_args_list]
+    assert calls == [[5, 3], [1]]  # descendente, en chunks
+
+
+def test_remove_tracks_retries_then_raises(mocker):
+    from spotify_to_tidal.providers.tidal.patches import remove_tracks_from_playlist
+
+    playlist = _FakePlaylist(num_tracks=10)
+    mocker.patch.object(playlist, "_reparse", return_value=True)
+    mocker.patch(
+        "spotify_to_tidal.providers.tidal.patches.remove_indices_from_playlist",
+        side_effect=RuntimeError("delete failed"),
+    )
+    mocker.patch("spotify_to_tidal.providers.tidal.patches.time.sleep")
+
+    with pytest.raises(RuntimeError, match="Could not remove"):
+        remove_tracks_from_playlist(playlist, [1])

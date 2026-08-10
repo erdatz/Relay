@@ -42,6 +42,7 @@ from ..providers.tidal import (
     get_all_favorites,
     get_all_playlist_tracks,
     get_tidal_playlists_by_name,
+    remove_tracks_from_playlist,
     tidal_search,
 )
 
@@ -335,20 +336,44 @@ async def sync_playlist(
     )
     new_tidal_track_ids = get_tracks_for_new_tidal_playlist(spotify_tracks, track_cache)
 
+    # Diff-based rewrite (non-destructive): add the new tracks and remove
+    # the dropped ones in place. The old clear-then-rewrite default could
+    # delete previously-synced tracks whenever the order differed or a
+    # transient search failure dropped entries from the new list, and a
+    # crash between clear and re-add left the playlist empty.
     old_tidal_track_ids = [t.id for t in old_tidal_tracks]
-    if new_tidal_track_ids == old_tidal_track_ids:
-        log.info("No changes to write to Tidal playlist")
-    elif new_tidal_track_ids[: len(old_tidal_track_ids)] == old_tidal_track_ids:
-        await asyncio.to_thread(
-            add_multiple_tracks_to_playlist,
-            tidal_playlist,
-            new_tidal_track_ids[len(old_tidal_track_ids):],
-        )
+    old_set = set(old_tidal_track_ids)
+    new_set = set(new_tidal_track_ids)
+
+    if old_set == new_set:
+        if old_tidal_track_ids == new_tidal_track_ids:
+            log.info("No changes to write to Tidal playlist")
+        else:
+            # Reorder-only change: Tidal exposes no reordering API, so a
+            # clear+rewrite is the only way to match the new order. It is
+            # the single remaining destructive path and loses no content.
+            log.info("Playlist reordered; rewriting to match the new order")
+            await asyncio.to_thread(clear_tidal_playlist, tidal_playlist)
+            await asyncio.to_thread(
+                add_multiple_tracks_to_playlist,
+                tidal_playlist,
+                new_tidal_track_ids,
+            )
     else:
-        await asyncio.to_thread(clear_tidal_playlist, tidal_playlist)
-        await asyncio.to_thread(
-            add_multiple_tracks_to_playlist, tidal_playlist, new_tidal_track_ids
-        )
+        to_add = [tid for tid in new_tidal_track_ids if tid not in old_set]
+        to_remove = [
+            i for i, tid in enumerate(old_tidal_track_ids) if tid not in new_set
+        ]
+        if to_remove:
+            await asyncio.to_thread(
+                remove_tracks_from_playlist, tidal_playlist, to_remove
+            )
+        if to_add:
+            await asyncio.to_thread(
+                add_multiple_tracks_to_playlist, tidal_playlist, to_add
+            )
+        if not to_add and not to_remove:
+            log.info("No changes to write to Tidal playlist")
 
     matched = sum(
         1

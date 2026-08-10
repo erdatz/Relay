@@ -12,6 +12,7 @@ __all__ = [
     "remove_indices_from_playlist",
     "safe_reparse",
     "clear_tidal_playlist",
+    "remove_tracks_from_playlist",
     "add_multiple_tracks_to_playlist",
 ]
 
@@ -82,6 +83,43 @@ def clear_tidal_playlist(
                         "attempts, aborting clear to avoid an infinite loop."
                     )
                     break
+
+
+def remove_tracks_from_playlist(
+    playlist: tidalapi.UserPlaylist,
+    indices: List[int],
+    chunk_size: int = 20,
+) -> None:
+    """Remove tracks by index with retry, without clearing the playlist.
+
+    Indices are processed in DESCENDING order (highest first) so earlier
+    indices stay valid after each DELETE — Tidal compacts the list after
+    every removal. This is the non-destructive alternative to
+    ``clear_tidal_playlist`` for the diff-based playlist rewrite: dropped
+    tracks are removed in place and everything else survives.
+    """
+    if not indices:
+        return
+    # Orden descendente GLOBAL y luego chunks: tras eliminar los índices
+    # altos, los bajos siguen siendo válidos (Tidal compacta la lista).
+    ordered = sorted(indices, reverse=True)
+    for offset in range(0, len(ordered), chunk_size):
+        chunk = ordered[offset : offset + chunk_size]
+        for _attempt in range(3):
+            try:
+                remove_indices_from_playlist(playlist, chunk)
+                break
+            except Exception:  # noqa: BLE001
+                time.sleep(1)
+        else:
+            raise RuntimeError(
+                f"Could not remove {len(chunk)} tracks from the Tidal playlist "
+                "after retries"
+            )
+        if not safe_reparse(playlist):
+            raise RuntimeError(
+                "Could not reparse the Tidal playlist after removing tracks"
+            )
 
 
 def add_multiple_tracks_to_playlist(
