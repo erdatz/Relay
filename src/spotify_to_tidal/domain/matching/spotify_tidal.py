@@ -37,17 +37,30 @@ __all__ = [
 # Atomic checks
 # ---------------------------------------------------------------------------
 def isrc_match(tidal_track: Any, spotify_track: dict) -> bool:
-    """True if Spotify's ISRC matches Tidal's ISRC."""
-    if "isrc" in spotify_track.get("external_ids", {}):
-        return tidal_track.isrc == spotify_track["external_ids"]["isrc"]
-    return False
+    """True if Spotify's ISRC matches Tidal's ISRC.
+
+    ISRC is case-insensitive per spec (Spotify and Tidal casing differs
+    in the wild), so both sides are compared uppercased. A missing ISRC
+    on either side is a mismatch, never a crash.
+    """
+    spotify_isrc = spotify_track.get("external_ids", {}).get("isrc")
+    if not spotify_isrc:
+        return False
+    tidal_isrc = getattr(tidal_track, "isrc", None)
+    return bool(tidal_isrc) and tidal_isrc.upper() == spotify_isrc.upper()
 
 
 def duration_match(tidal_track: Any, spotify_track: dict, tolerance: float = 2) -> bool:
-    """True if durations differ by less than ``tolerance`` seconds."""
-    return (
-        abs(tidal_track.duration - spotify_track["duration_ms"] / 1000) < tolerance
-    )
+    """True if durations differ by less than ``tolerance`` seconds.
+
+    A missing duration on either side is a mismatch, never a crash
+    (tidalapi can return ``None`` for some tracks).
+    """
+    tidal_duration = getattr(tidal_track, "duration", None)
+    spotify_duration = spotify_track.get("duration_ms")
+    if tidal_duration is None or not spotify_duration:
+        return False
+    return abs(tidal_duration - spotify_duration / 1000) < tolerance
 
 
 def name_match(tidal_track: Any, spotify_track: dict) -> bool:
@@ -71,8 +84,24 @@ def name_match(tidal_track: Any, spotify_track: dict) -> bool:
     td_canon_full = canonicalize_text(td_full_raw)
 
     # Exclusion rules: forbid the pattern on one side but not the other.
-    for pattern in ("instrumental", "acapella", "remix"):
-        if (pattern in sp_canon_full) != (pattern in td_canon_full):
+    # ``live``/``acoustic``/``edit``/``version`` matter as much as the
+    # original three — without them "Song" would silently match
+    # "Song (Live)" or "Song (Radio Edit)" when artist + duration
+    # also pass. Matching is per canonical token (word boundary), so
+    # "Alive" does not trip the "live" rule and "Deluxe Edition"
+    # does not trip the "edit" rule.
+    sp_tokens = set(sp_canon_full.split())
+    td_tokens = set(td_canon_full.split())
+    for pattern in (
+        "instrumental",
+        "acapella",
+        "remix",
+        "live",
+        "acoustic",
+        "edit",
+        "version",
+    ):
+        if (pattern in sp_tokens) != (pattern in td_tokens):
             return False
 
     spotify_name = simple(sp_name_raw)
@@ -153,6 +182,7 @@ def match_confidence(tidal_track: Any, spotify_track: dict) -> tuple[float, dict
         a.get("name", "") for a in spotify_track.get("artists", [])
     )
     spotify_duration = spotify_track.get("duration_ms", 0) / 1000
+    tidal_duration = getattr(tidal_track, "duration", None)
 
     name_score = fuzzy_ratio(
         tidal_track.name + " " + (tidal_track.version or ""), spotify_name
@@ -160,13 +190,22 @@ def match_confidence(tidal_track: Any, spotify_track: dict) -> tuple[float, dict
     artist_score = max(
         [fuzzy_ratio(a.name, spotify_artists) for a in tidal_track.artists] or [0.0]
     )
-    duration_score = max(
-        0.0, 1 - min(abs(tidal_track.duration - spotify_duration), 10) / 10
+    duration_score = (
+        max(0.0, 1 - min(abs(tidal_duration - spotify_duration), 10) / 10)
+        if tidal_duration is not None
+        else 0.0
     )
     strict_name = name_match(tidal_track, spotify_track)
     strict_artist = artist_match(tidal_track, spotify_track)
     strict_duration = duration_match(tidal_track, spotify_track, tolerance=4)
     isrc_ok = isrc_match(tidal_track, spotify_track)
+
+    if not strict_name:
+        # La exclusión XOR (live/remix/instrumental/acoustic/edit/version)
+        # o un nombre sin relación no puede impulsar una alta confianza:
+        # cap bajo el umbral del branch fuzzy. Sin esto, "Song" matchearía
+        # "Song (Live)" cuando artista y duración coinciden.
+        name_score = min(name_score, 0.69)
 
     score = name_score * 0.45 + artist_score * 0.30 + duration_score * 0.25
     if strict_name:
@@ -195,21 +234,16 @@ def is_high_confidence_match(tidal_track: Any, spotify_track: dict) -> bool:
     if details["isrc_ok"]:
         return True
     if (
-        details["strict_artist"]
-        and details["strict_duration"]
-        and details["name_score"] >= 0.70
-    ):
-        return True
-    if (
         details["strict_name"]
         and details["strict_artist"]
-        and details["duration_score"] >= 0.85
+        and details["strict_duration"]
     ):
         return True
     return (
         score >= 0.88
         and details["artist_score"] >= 0.84
         and details["duration_score"] >= 0.80
+        and details["name_score"] >= 0.70
     )
 
 
