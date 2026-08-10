@@ -190,3 +190,40 @@ def test_missing_spotify_config_still_exits(capsys):
     with pytest.raises(SystemExit) as exc_info:
         run_spotify_sync(_make_ctx(spotify_section=False))
     assert exc_info.value.code != 0
+
+
+# --- error contract --------------------------------------------------------
+def test_run_spotify_sync_emits_summary_error_on_failure(mocker, capsys):
+    """A crash mid-sync must still emit the SUMMARY error contract."""
+    mocker.patch(
+        "spotify_to_tidal.cli.commands.spotify_sync.open_spotify_session",
+        side_effect=RuntimeError("boom"),
+    )
+    ctx = mocker.Mock()
+    ctx.args = mocker.Mock(uri=None, sync_favorites=False)
+    ctx.config = mocker.Mock(spotify={"client_id": "x", "client_secret": "y"})
+
+    with pytest.raises(SystemExit) as exc:
+        run_spotify_sync(ctx)
+    assert exc.value.code == 1
+    err = capsys.readouterr().err
+    assert "SUMMARY" in err
+    assert '"status": "error"' in err
+
+
+def test_run_spotify_sync_emits_summary_error_on_sysexit(mocker, capsys):
+    """A SystemExit fail-fast (e.g. missing config section) must still emit the
+    SUMMARY error contract."""
+    import pytest as _pytest
+
+    from spotify_to_tidal.cli.commands.spotify_sync import run_spotify_sync
+
+    ctx = mocker.Mock()
+    ctx.args = mocker.Mock(uri=None, sync_favorites=False)
+    ctx.config = mocker.Mock(spotify=None)
+
+    with _pytest.raises(SystemExit):
+        run_spotify_sync(ctx)
+    err = capsys.readouterr().err
+    assert "SUMMARY" in err
+    assert '"status": "error"' in err

@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import logging
 import sys
 import time
 
@@ -14,6 +15,8 @@ from ...services.ytmusic_sync_service import (
 from ..formatters import format_analyze_stats, format_summary_line, format_sync_stats
 
 __all__ = ["run_analyze_or_sync"]
+
+log = logging.getLogger(__name__)
 
 
 def _resolve_playlist_id(args) -> str:
@@ -28,7 +31,7 @@ def _resolve_playlist_id(args) -> str:
     return raw.strip()
 
 
-def _emit_summary(stats: dict, elapsed: float) -> None:
+def _emit_summary(stats: dict, elapsed: float, status: str = "ok") -> None:
     """Print exactly one ``SUMMARY <json>`` line on stderr (REQ-004).
 
     One CLI invocation is one playlist job, so this line carries that
@@ -36,10 +39,10 @@ def _emit_summary(stats: dict, elapsed: float) -> None:
     """
     print(
         format_summary_line(
-            status="ok",
+            status=status,
             matched=stats["matched"],
             total=stats["total"],
-            rate=stats["matched"] / elapsed,
+            rate=stats["matched"] / elapsed if elapsed else 0.0,
             cancelled=False,
             not_found=stats["not_found"],
         ),
@@ -47,7 +50,9 @@ def _emit_summary(stats: dict, elapsed: float) -> None:
     )
 
 
-def run_analyze_or_sync(ctx) -> None:
+def _run_ytmusic_sync(ctx) -> None:
+    """Run the analyze/sync job; the public wrapper turns failures into
+    a SUMMARY error line."""
     args = ctx.args
     playlist_id = _resolve_playlist_id(args)
     target_name = args.ytmusic_target_name
@@ -94,3 +99,30 @@ def run_analyze_or_sync(ctx) -> None:
             print(f"Exports written to: {output_dir}")
 
     _emit_summary(stats, max(time.monotonic() - start, 1e-9))
+
+
+def run_analyze_or_sync(ctx) -> None:
+    """Dispatch a YT Music analyze/sync job; a crash mid-run still emits
+    the SUMMARY error contract on stderr."""
+    try:
+        _run_ytmusic_sync(ctx)
+    except SystemExit as e:
+        if e.code:
+            # Un fail-fast (config faltante, flags inválidos) también debe
+            # emitir el contrato SUMMARY para que la UI no espere en vano.
+            print(f"Sync failed: {e.code}", file=sys.stderr)
+            _emit_summary(
+                {"total": 0, "matched": 0, "not_found": 0},
+                0.0,
+                status="error",
+            )
+        raise
+    except Exception as e:  # noqa: BLE001
+        log.error("Sync failed: %s", e, exc_info=True)
+        print(f"Sync failed: {e}", file=sys.stderr)
+        _emit_summary(
+            {"total": 0, "matched": 0, "not_found": 0},
+            0.0,
+            status="error",
+        )
+        sys.exit(1)

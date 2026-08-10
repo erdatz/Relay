@@ -126,7 +126,7 @@ def test_copy_named_playlist_with_target_name(mocker, capsys, monkeypatch, tmp_p
 
 # --- SCN-003: missing session file fails fast --------------------------------
 def test_missing_target_session_file_fails_fast(mocker, capsys, monkeypatch, tmp_path):
-    """SCN-003: absent target session file → non-zero exit naming the file,
+    """SCN-003: absent target session file → SUMMARY error naming the file,
     no OAuth flow (no hang)."""
     monkeypatch.chdir(tmp_path)
     open_mock = mocker.patch(
@@ -143,8 +143,10 @@ def test_missing_target_session_file_fails_fast(mocker, capsys, monkeypatch, tmp
             )
         )
 
-    assert exc_info.value.code != 0
-    assert "target.yml" in str(exc_info.value.code)
+    assert exc_info.value.code == 1
+    err = capsys.readouterr().err
+    assert "target.yml" in err
+    assert '"status": "error"' in err
     open_mock.assert_not_called()  # fail-fast before any session/OAuth work
 
 
@@ -164,8 +166,10 @@ def test_missing_source_session_file_fails_fast(mocker, capsys, monkeypatch, tmp
             )
         )
 
-    assert exc_info.value.code != 0
-    assert "source.yml" in str(exc_info.value.code)
+    assert exc_info.value.code == 1
+    err = capsys.readouterr().err
+    assert "source.yml" in err
+    assert '"status": "error"' in err
     open_mock.assert_not_called()
 
 
@@ -241,3 +245,35 @@ def test_missing_source_playlist_emits_error_summary(mocker, capsys, monkeypatch
     assert summaries[0]["matched"] == 0
     assert summaries[0]["total"] == 0
     assert summaries[0]["cancelled"] is False
+
+# --- Session policy: the fail-fast must respect RELAY_SESSION_DIR -----------
+def test_session_files_inside_relay_session_dir_pass_fail_fast(
+    mocker, capsys, monkeypatch, tmp_path
+):
+    """The Electron app writes sessions into RELAY_SESSION_DIR; the fail-fast
+    check must resolve relative paths the same way open_tidal_session does,
+    otherwise every in-app Tidal→Tidal copy exits 'Missing Tidal session file'."""
+    session_dir = tmp_path / "sessions"
+    session_dir.mkdir()
+    (session_dir / ".session_source.yml").write_text("session: ok")
+    (session_dir / ".session_target.yml").write_text("session: ok")
+    monkeypatch.setenv("RELAY_SESSION_DIR", str(session_dir))
+
+    source = mocker.Mock()
+    target = mocker.Mock()
+    source.check_login.return_value = True
+    target.check_login.return_value = True
+    mocker.patch(
+        "spotify_to_tidal.cli.commands.tidal_copy.open_tidal_session",
+        side_effect=[source, target],
+    )
+    mock_wrapper = mocker.patch(
+        "spotify_to_tidal.cli.commands.tidal_copy.copy_tidal_playlist_between_accounts_wrapper",
+        return_value={"matched": 5, "total": 5, "not_found": 0, "cancelled": False},
+    )
+
+    run_tidal_copy(_make_ctx(source_file=".session_source.yml", target_file=".session_target.yml"))
+
+    assert mock_wrapper.call_count == 1
+    err = capsys.readouterr().err
+    assert "Missing Tidal session file" not in err

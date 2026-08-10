@@ -12,6 +12,7 @@ import os
 import sys
 import time
 
+from ...infrastructure.session_paths import resolve_session_path
 from ...providers.tidal import open_tidal_session
 from ...services.tidal_copy_service import copy_tidal_playlist_between_accounts_wrapper
 from ..formatters import format_summary_line
@@ -61,13 +62,25 @@ def run_tidal_copy(ctx) -> None:
     target_file = args.tidal_copy_target_file
 
     # Fail fast on a missing session file: name it and exit non-zero before
-    # any OAuth flow can start or hang (SCN-003).
+    # any OAuth flow can start or hang (SCN-003). The session policy
+    # (RELAY_SESSION_DIR) rebases relative paths, so the check must use
+    # the same resolution as open_tidal_session below.
     for path in (source_file, target_file):
-        if not os.path.exists(path):
-            sys.exit(
+        if not os.path.exists(resolve_session_path(path)):
+            print(
                 f"Missing Tidal session file: {path} — "
-                "run the source/target account auth first"
+                "run the source/target account auth first",
+                file=sys.stderr,
             )
+            _emit_summary(
+                status="error",
+                matched=0,
+                total=0,
+                rate=0.0,
+                cancelled=False,
+                not_found=0,
+            )
+            sys.exit(1)
 
     start = time.monotonic()
     try:
@@ -82,7 +95,7 @@ def run_tidal_copy(ctx) -> None:
             args.tidal_copy_target_name,
             cancel_check=cancel_requested,
         )
-    except ValueError as e:
+    except Exception as e:  # noqa: BLE001
         _emit_summary(
             status="error", matched=0, total=0, rate=0.0,
             cancelled=False, not_found=0,

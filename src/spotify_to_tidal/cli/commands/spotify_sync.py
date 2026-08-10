@@ -26,14 +26,14 @@ def _add_stats(acc: dict, part: dict | None) -> None:
         acc[key] += part.get(key, 0)
 
 
-def _emit_summary(stats: dict, elapsed: float) -> None:
+def _emit_summary(stats: dict, elapsed: float, status: str = "ok") -> None:
     """Print exactly one ``SUMMARY <json>`` line on stderr (REQ-004)."""
     print(
         format_summary_line(
-            status="ok",
+            status=status,
             matched=stats["matched"],
             total=stats["total"],
-            rate=stats["matched"] / elapsed,
+            rate=stats["matched"] / elapsed if elapsed else 0.0,
             cancelled=False,
             not_found=stats["not_found"],
         ),
@@ -41,8 +41,8 @@ def _emit_summary(stats: dict, elapsed: float) -> None:
     )
 
 
-def run_spotify_sync(ctx) -> None:
-    """Dispatch the user's sync request based on the CLI flags."""
+def _run_spotify_sync(ctx) -> None:
+    """Run the sync; the public wrapper turns failures into a SUMMARY error line."""
     args = ctx.args
     config = ctx.config
 
@@ -110,3 +110,29 @@ def run_spotify_sync(ctx) -> None:
         )
 
     _emit_summary(stats, max(time.monotonic() - start, 1e-9))
+
+
+def run_spotify_sync(ctx) -> None:
+    """Dispatch the user's sync request based on the CLI flags."""
+    try:
+        _run_spotify_sync(ctx)
+    except SystemExit as e:
+        if e.code:
+            # Un fail-fast (config faltante, flags inválidos) también debe
+            # emitir el contrato SUMMARY para que la UI no espere en vano.
+            print(f"Sync failed: {e.code}", file=sys.stderr)
+            _emit_summary(
+                {"total": 0, "matched": 0, "not_found": 0},
+                0.0,
+                status="error",
+            )
+        raise
+    except Exception as e:  # noqa: BLE001
+        log.error("Sync failed: %s", e, exc_info=True)
+        print(f"Sync failed: {e}", file=sys.stderr)
+        _emit_summary(
+            {"total": 0, "matched": 0, "not_found": 0},
+            0.0,
+            status="error",
+        )
+        sys.exit(1)
