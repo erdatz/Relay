@@ -184,3 +184,31 @@ def test_missing_playlist_id_still_exits(capsys):
     with pytest.raises(SystemExit) as exc_info:
         run_analyze_or_sync(_make_ctx())
     assert exc_info.value.code != 0
+
+
+def test_dry_run_with_sync_is_rejected(mocker, capsys):
+    """--ytmusic-dry + --ytmusic-sync contradict the flag help: fail fast
+    with a SUMMARY error instead of silently running a full sync."""
+    import pytest as _pytest
+
+    from spotify_to_tidal.cli.commands.ytmusic_sync import run_analyze_or_sync
+
+    ctx = mocker.Mock()
+    ctx.args = mocker.Mock(
+        ytmusic_dry=True,
+        ytmusic_sync="pl1",
+        ytmusic_analyze=None,
+        ytmusic_liked=False,
+        ytmusic_target_name=None,
+        ytmusic_output_dir=None,
+    )
+    open_mock = mocker.patch(
+        "spotify_to_tidal.cli.commands.ytmusic_sync.open_ytmusic_session"
+    )
+
+    with _pytest.raises(SystemExit):
+        run_analyze_or_sync(ctx)
+    open_mock.assert_not_called()
+    err = capsys.readouterr().err
+    assert "cannot be combined" in err
+    assert '"status": "error"' in err

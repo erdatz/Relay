@@ -1,6 +1,5 @@
 """YouTube Music provider — auth, browsing and Spotify-shape adapter."""
 
-from .adapters import ytmusic_track_to_spotify_dict
 from .auth import (
     clean_ytmusic_headers_file,
     open_ytmusic_session,
@@ -32,5 +31,4 @@ __all__ = [
     "search_tidal_candidates",
     "yt_artist_names",
     "yt_duration_ms",
-    "ytmusic_track_to_spotify_dict",
 ]

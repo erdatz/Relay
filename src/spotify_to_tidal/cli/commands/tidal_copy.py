@@ -15,7 +15,7 @@ import time
 from ...infrastructure.session_paths import resolve_session_path
 from ...providers.tidal import open_tidal_session
 from ...services.tidal_copy_service import copy_tidal_playlist_between_accounts_wrapper
-from ..formatters import format_summary_line
+from ..formatters import emit_summary
 
 __all__ = ["CANCEL_SENTINEL", "cancel_requested", "run_tidal_copy"]
 
@@ -34,28 +34,6 @@ def _remove_sentinel() -> None:
         pass
 
 
-def _emit_summary(
-    *,
-    status: str,
-    matched: int,
-    total: int,
-    rate: float,
-    cancelled: bool,
-    not_found: int,
-) -> None:
-    print(
-        format_summary_line(
-            status=status,
-            matched=matched,
-            total=total,
-            rate=rate,
-            cancelled=cancelled,
-            not_found=not_found,
-        ),
-        file=sys.stderr,
-    )
-
-
 def run_tidal_copy(ctx) -> None:
     args = ctx.args
     source_file = args.tidal_copy_source_file
@@ -72,14 +50,11 @@ def run_tidal_copy(ctx) -> None:
                 "run the source/target account auth first",
                 file=sys.stderr,
             )
-            _emit_summary(
-                status="error",
-                matched=0,
-                total=0,
-                rate=0.0,
-                cancelled=False,
-                not_found=0,
-            )
+            emit_summary(
+            {"total": 0, "matched": 0, "not_found": 0},
+            0.0,
+            status="error",
+        )
             sys.exit(1)
 
     start = time.monotonic()
@@ -96,20 +71,18 @@ def run_tidal_copy(ctx) -> None:
             cancel_check=cancel_requested,
         )
     except Exception as e:  # noqa: BLE001
-        _emit_summary(
-            status="error", matched=0, total=0, rate=0.0,
-            cancelled=False, not_found=0,
+        emit_summary(
+            {"total": 0, "matched": 0, "not_found": 0},
+            0.0,
+            status="error",
         )
         sys.exit(str(e))
 
     elapsed = max(time.monotonic() - start, 1e-9)
     if stats["cancelled"]:
         _remove_sentinel()
-    _emit_summary(
+    emit_summary(
+        stats,
+        elapsed,
         status="cancelled" if stats["cancelled"] else "ok",
-        matched=stats["matched"],
-        total=stats["total"],
-        rate=stats["matched"] / elapsed,
-        cancelled=stats["cancelled"],
-        not_found=stats["not_found"],
     )

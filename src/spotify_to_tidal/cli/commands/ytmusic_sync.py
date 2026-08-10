@@ -12,7 +12,7 @@ from ...services.ytmusic_sync_service import (
     analyze_ytmusic_against_tidal,
     sync_ytmusic_to_tidal_wrapper,
 )
-from ..formatters import format_analyze_stats, format_summary_line, format_sync_stats
+from ..formatters import emit_summary, format_analyze_stats, format_sync_stats
 
 __all__ = ["run_analyze_or_sync"]
 
@@ -31,29 +31,12 @@ def _resolve_playlist_id(args) -> str:
     return raw.strip()
 
 
-def _emit_summary(stats: dict, elapsed: float, status: str = "ok") -> None:
-    """Print exactly one ``SUMMARY <json>`` line on stderr (REQ-004).
-
-    One CLI invocation is one playlist job, so this line carries that
-    playlist's own stats (REQ-103 — the UI accumulates per job).
-    """
-    print(
-        format_summary_line(
-            status=status,
-            matched=stats["matched"],
-            total=stats["total"],
-            rate=stats["matched"] / elapsed if elapsed else 0.0,
-            cancelled=False,
-            not_found=stats["not_found"],
-        ),
-        file=sys.stderr,
-    )
-
-
 def _run_ytmusic_sync(ctx) -> None:
     """Run the analyze/sync job; the public wrapper turns failures into
     a SUMMARY error line."""
     args = ctx.args
+    if args.ytmusic_dry and args.ytmusic_sync:
+        sys.exit("--ytmusic-dry cannot be combined with --ytmusic-sync")
     playlist_id = _resolve_playlist_id(args)
     target_name = args.ytmusic_target_name
     output_dir = args.ytmusic_output_dir
@@ -98,7 +81,7 @@ def _run_ytmusic_sync(ctx) -> None:
         if output_dir:
             print(f"Exports written to: {output_dir}")
 
-    _emit_summary(stats, max(time.monotonic() - start, 1e-9))
+    emit_summary(stats, max(time.monotonic() - start, 1e-9))
 
 
 def run_analyze_or_sync(ctx) -> None:
@@ -111,7 +94,7 @@ def run_analyze_or_sync(ctx) -> None:
             # Un fail-fast (config faltante, flags inválidos) también debe
             # emitir el contrato SUMMARY para que la UI no espere en vano.
             print(f"Sync failed: {e.code}", file=sys.stderr)
-            _emit_summary(
+            emit_summary(
                 {"total": 0, "matched": 0, "not_found": 0},
                 0.0,
                 status="error",
@@ -120,7 +103,7 @@ def run_analyze_or_sync(ctx) -> None:
     except Exception as e:  # noqa: BLE001
         log.error("Sync failed: %s", e, exc_info=True)
         print(f"Sync failed: {e}", file=sys.stderr)
-        _emit_summary(
+        emit_summary(
             {"total": 0, "matched": 0, "not_found": 0},
             0.0,
             status="error",

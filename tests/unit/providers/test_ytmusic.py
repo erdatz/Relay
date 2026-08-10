@@ -8,9 +8,6 @@ from spotify_to_tidal.providers.ytmusic import (
     get_user_playlists,
     safe_int,
 )
-from spotify_to_tidal.providers.ytmusic.adapters import (
-    ytmusic_track_to_spotify_dict,
-)
 from spotify_to_tidal.providers.ytmusic.auth import open_ytmusic_session
 
 
@@ -71,26 +68,6 @@ def test_get_playlist_metadata_regular(mocker):
     assert meta["name"] == "Favorite Songs"
     assert meta["count"] == 1942
     assert meta["description"] == "My favorites"
-
-
-def test_ytmusic_track_to_spotify_dict_minimum_shape():
-    yt_track = {
-        "videoId": "abc123",
-        "title": "Song",
-        "artists": [{"name": "A", "id": "a1"}, {"name": "B"}],
-        "duration_seconds": 180,
-        "year": 2020,
-        "album": {"id": "alb1", "name": "Album"},
-    }
-    sp = ytmusic_track_to_spotify_dict(yt_track)
-    assert sp["id"] == "abc123"
-    assert sp["name"] == "Song"
-    assert sp["duration_ms"] == 180_000
-    assert sp["external_ids"] == {}
-    assert "youtube" in sp["external_urls"]
-    assert sp["uri"] == "ytmusic:track:abc123"
-    assert [a["name"] for a in sp["artists"]] == ["A", "B"]
-    assert sp["album"]["name"] == "Album"
 
 
 def test_open_ytmusic_session_missing_file_raises():

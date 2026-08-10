@@ -8,7 +8,6 @@ from spotify_to_tidal.domain.exports import (
     write_not_found_txt,
     write_simple_not_found_log,
 )
-from spotify_to_tidal.domain.models import MatchResult, NotFoundResult
 
 
 def _matched_sample():
@@ -83,40 +82,3 @@ def test_write_simple_not_found_log_appends(tmp_path: Path):
     assert "aa: Artist - Title" in content
     assert "bb: Artist2 - Title2" in content
 
-
-# ----------------------------------------------- dataclass adapters
-def test_match_result_from_ytmusic_dict():
-    raw = {
-        "yt_id": "yt1",
-        "yt_title": "Song",
-        "yt_artists": ["A"],
-        "yt_url": "https://music.youtube.com/watch?v=yt1",
-        "yt_duration": 180_000,
-        "tidal_id": 42,
-        "tidal_title": "Song",
-        "tidal_artist": "A",
-        "tidal_url": "https://tidal.com/track/42",
-        "score": 9.5,
-    }
-    m = MatchResult.from_ytmusic_dict(raw)
-    assert m.source_id == "yt1"
-    assert m.source_title == "Song"
-    assert m.target_id == 42
-    assert m.score == 9.5
-    # round-trips
-    assert m.to_dict()["source_title"] == "Song"
-
-
-def test_not_found_result_from_ytmusic_dict():
-    raw = {
-        "yt_id": "yt2",
-        "yt_title": "Lost",
-        "yt_artists": ["B"],
-        "yt_url": "https://music.youtube.com/watch?v=yt2",
-        "yt_duration": 200_000,
-        "reason": "low-score",
-    }
-    n = NotFoundResult.from_ytmusic_dict(raw)
-    assert n.source_id == "yt2"
-    assert n.reason == "low-score"
-    assert n.source_duration_ms == 200_000

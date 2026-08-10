@@ -9,7 +9,7 @@ import time
 from ...providers.spotify import open_spotify_session
 from ...providers.tidal import get_tidal_playlists_by_name, open_tidal_session
 from ...services import spotify_sync_service as _svc
-from ..formatters import format_summary_line
+from ..formatters import emit_summary
 
 __all__ = ["run_spotify_sync"]
 
@@ -24,21 +24,6 @@ def _add_stats(acc: dict, part: dict | None) -> None:
         return
     for key in _STATS_KEYS:
         acc[key] += part.get(key, 0)
-
-
-def _emit_summary(stats: dict, elapsed: float, status: str = "ok") -> None:
-    """Print exactly one ``SUMMARY <json>`` line on stderr (REQ-004)."""
-    print(
-        format_summary_line(
-            status=status,
-            matched=stats["matched"],
-            total=stats["total"],
-            rate=stats["matched"] / elapsed if elapsed else 0.0,
-            cancelled=False,
-            not_found=stats["not_found"],
-        ),
-        file=sys.stderr,
-    )
 
 
 def _run_spotify_sync(ctx) -> None:
@@ -61,6 +46,8 @@ def _run_spotify_sync(ctx) -> None:
 
     start = time.monotonic()
     stats = {"total": 0, "matched": 0, "not_found": 0}
+    # El flag tri-state: explicito (True/False) o el default del config.
+    default_favorites = args.sync_favorites is None and config.sync_favorites_default
     sync_favorites = False
 
     if args.uri:
@@ -109,7 +96,7 @@ def _run_spotify_sync(ctx) -> None:
             _svc.sync_favorites_wrapper(spotify_session, tidal_session, config),
         )
 
-    _emit_summary(stats, max(time.monotonic() - start, 1e-9))
+    emit_summary(stats, max(time.monotonic() - start, 1e-9))
 
 
 def run_spotify_sync(ctx) -> None:
@@ -121,7 +108,7 @@ def run_spotify_sync(ctx) -> None:
             # Un fail-fast (config faltante, flags inválidos) también debe
             # emitir el contrato SUMMARY para que la UI no espere en vano.
             print(f"Sync failed: {e.code}", file=sys.stderr)
-            _emit_summary(
+            emit_summary(
                 {"total": 0, "matched": 0, "not_found": 0},
                 0.0,
                 status="error",
@@ -130,7 +117,7 @@ def run_spotify_sync(ctx) -> None:
     except Exception as e:  # noqa: BLE001
         log.error("Sync failed: %s", e, exc_info=True)
         print(f"Sync failed: {e}", file=sys.stderr)
-        _emit_summary(
+        emit_summary(
             {"total": 0, "matched": 0, "not_found": 0},
             0.0,
             status="error",

@@ -39,11 +39,11 @@ def open_spotify_session(config: dict) -> spotipy.Spotify:
         chmod_private(cache_path)
     except spotipy.SpotifyOauthError:
         log.error(
-            "Error opening Spotify sesion; could not get token for username: %s",
+            "Error opening Spotify session; could not get token for username: %s",
             config["username"],
         )
         sys.exit(
-            "Error opening Spotify sesion; could not get token for username: "
+            "Error opening Spotify session; could not get token for username: "
             "{}".format(config["username"])
         )
     return spotipy.Spotify(oauth_manager=credentials_manager)

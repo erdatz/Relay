@@ -11,7 +11,7 @@ Public entry points:
 * :func:`is_high_confidence_match` — boolean decision used by sync flows.
 * :func:`match_confidence` — returns ``(score, details)`` for ranking.
 * :func:`match` — convenience boolean wrapper used by the matcher cache.
-* :func:`test_album_similarity` — used by the album-first search strategy.
+* :func:`is_similar_album` — used by the album-first search strategy.
 """
 
 from __future__ import annotations

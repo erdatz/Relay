@@ -3,11 +3,13 @@
 from __future__ import annotations
 
 import json
+import sys
 
 __all__ = [
     "format_analyze_stats",
     "format_sync_stats",
     "format_summary_line",
+    "emit_summary",
 ]
 
 
@@ -55,3 +57,24 @@ def format_summary_line(
         "not_found": not_found,
     }
     return "SUMMARY " + json.dumps(payload, ensure_ascii=False)
+
+
+def emit_summary(stats: dict, elapsed: float, status: str = "ok") -> None:
+    """Print exactly one ``SUMMARY <json>`` line on stderr (REQ-004).
+
+    Single implementation of the SUMMARY contract shared by every CLI
+    command (the legacy per-command ``_emit_summary`` variants duplicated
+    the same payload shape with subtly different signatures).
+    """
+    matched = stats.get("matched", 0)
+    print(
+        format_summary_line(
+            status=status,
+            matched=matched,
+            total=stats.get("total", 0),
+            rate=matched / elapsed if elapsed else 0.0,
+            cancelled=bool(stats.get("cancelled", False)),
+            not_found=stats.get("not_found", 0),
+        ),
+        file=sys.stderr,
+    )
