@@ -93,6 +93,37 @@ def test_sync_job_emits_per_playlist_summary(mocker, capsys):
     assert summaries[0]["cancelled"] is False
 
 
+def test_sync_job_streams_progress_lines(mocker, capsys):
+    """The CLI wires the service's progress_callback to the PROGRESS stream
+    contract so the desktop app can render live progress per playlist."""
+    def _fake_sync(*args, **kwargs):
+        cb = kwargs.get("progress_callback")
+        if cb:
+            cb(3, 10, {"yt_id": "x"})
+            cb(10, 10, {"yt_id": "y"})
+        return (
+            [],
+            [],
+            {"total": 10, "matched": 9, "not_found": 1, "duration_seconds": 1.0},
+            SimpleNamespace(name="Dest Playlist"),
+        )
+
+    mocker.patch(
+        "spotify_to_tidal.cli.commands.ytmusic_sync.sync_ytmusic_to_tidal_wrapper",
+        side_effect=_fake_sync,
+    )
+    _patch_env(mocker)
+
+    run_analyze_or_sync(_make_ctx(sync="PL123"))
+
+    progress = [
+        l
+        for l in capsys.readouterr().err.splitlines()
+        if l.startswith("PROGRESS ")
+    ]
+    assert progress == ["PROGRESS 3 10 0", "PROGRESS 10 10 0"]
+
+
 def test_sync_job_with_target_name_passes_it_through(mocker, capsys):
     """--ytmusic-target-name reaches the wrapper and the summary stays one."""
     sync_mock = mocker.patch(

@@ -143,6 +143,10 @@ function runPython(args, { onLine, cwd = PROJECT_ROOT, timeoutMs = 0 } = {}) {
         ...process.env,
         PYTHONIOENCODING: "utf-8",
         PYTHONUTF8: "1",
+        // stdout de Python en modo pipe queda block-buffered (8KB) y las
+        // líneas del log llegan en ráfagas o al cierre; unbuffered hace
+        // que TODO fluya en vivo (los SUMMARY ya van a stderr).
+        PYTHONUNBUFFERED: "1",
         RELAY_SESSION_DIR: sessionDir(),
       },
     });
@@ -258,6 +262,82 @@ ipcMain.handle("list:ytmusic", async () => {
         liked: m[1] === "★",
       });
     }
+  }
+  return { ok: true, items };
+});
+
+/* ---------- IPC: listado real de playlists de una cuenta Tidal ----------
+   (ruta tt): el CLI imprime favoritos primero y luego cada playlist en el
+   mismo formato PLAYLIST_RE; la línea de favoritos se marca con ★.
+
+   La UI pide origen y destino en paralelo (Promise.all) pero runPython solo
+   admite un proceso activo a la vez: los listados se encolan en una cadena
+   en vez de chocar con "Ya hay un proceso en curso". El guard activo sigue
+   protegiendo contra otros procesos (sync/auth). */
+let tidalListChain = Promise.resolve();
+let tidalListRunning = false;
+
+/* Lista una cuenta Tidal con su propio proceso Python; nunca lanza: ante
+   cualquier fallo interno devuelve { ok: false, error }. */
+async function runTidalListAccount(account) {
+  tidalListRunning = true;
+  try {
+    const lines = [];
+    const result = await runPython(
+      [
+        "-m", "spotify_to_tidal",
+        "--tidal-list-playlists",
+        "--tidal-session-file", TidalCopy.SESSION_FILES[account],
+      ],
+      {
+        timeoutMs: 3 * 60 * 1000,
+        onLine: (line) => lines.push(line),
+      }
+    );
+    return { result, lines };
+  } catch (e) {
+    return { ok: false, error: e && e.message ? e.message : String(e) };
+  } finally {
+    tidalListRunning = false;
+  }
+}
+
+ipcMain.handle("list:tidal-playlists", async (_event, account) => {
+  if (account !== "source" && account !== "target") {
+    return { ok: false, error: "Cuenta inválida" };
+  }
+  if (activeChild && !tidalListRunning) {
+    return { ok: false, error: "Ya hay un proceso en curso" };
+  }
+  const job = tidalListChain.then(() => runTidalListAccount(account));
+  tidalListChain = job.then(
+    () => {},
+    () => {}
+  );
+  const out = await job;
+  if (!out.result) return out; // fallo interno de la corrida
+
+  const { result, lines } = out;
+  if (!result.ok) {
+    // El mensaje real del CLI (stderr) llega dentro de `lines`; usarlo como detalle.
+    const detail = lines.find((l) => l.trim() && !PLAYLIST_RE.test(l)) || result.error;
+    return {
+      ok: false,
+      error: detail ? `Código ${result.code}: ${detail}` : `Código ${result.code}`,
+    };
+  }
+
+  const items = [];
+  for (const line of lines) {
+    const m = line.match(PLAYLIST_RE);
+    if (!m) continue;
+    const isFavorites = m[1] === "★";
+    items.push({
+      id: isFavorites ? "favorites" : m[2],
+      count: parseInt(m[3], 10),
+      name: isFavorites ? "Mis favoritos" : m[4].trim(),
+      isFavorites,
+    });
   }
   return { ok: true, items };
 });

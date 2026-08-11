@@ -18,6 +18,7 @@ from spotify_to_tidal.cli.commands.tidal_copy import (
     cancel_requested,
     run_tidal_copy,
 )
+from spotify_to_tidal.services.tidal_copy_service import FAVORITES_SENTINEL
 
 
 def _make_ctx(
@@ -122,6 +123,64 @@ def test_copy_named_playlist_with_target_name(mocker, capsys, monkeypatch, tmp_p
     assert len(summaries) == 1
     assert summaries[0]["status"] == "ok"
     assert summaries[0]["matched"] == 12
+
+
+# --- SCN-002b: "My Collection" normaliza al sentinel de favoritos ---------
+def test_source_my_collection_normalized_to_favorites_sentinel(
+    mocker, capsys, monkeypatch, tmp_path
+):
+    """Tidal's default personal playlist ("My Collection") is the favorites
+    pseudo-playlist: the CLI must pass the sentinel, not the label."""
+    monkeypatch.chdir(tmp_path)
+    source_file, target_file = _session_files(tmp_path)
+    source = mocker.Mock()
+    target = mocker.Mock()
+    source.check_login.return_value = True
+    target.check_login.return_value = True
+    mocker.patch(
+        "spotify_to_tidal.cli.commands.tidal_copy.open_tidal_session",
+        side_effect=[source, target],
+    )
+    mock_wrapper = mocker.patch(
+        "spotify_to_tidal.cli.commands.tidal_copy.copy_tidal_playlist_between_accounts_wrapper",
+        return_value={"matched": 0, "total": 0, "not_found": 0, "cancelled": False},
+    )
+
+    run_tidal_copy(
+        _make_ctx(playlist="My Collection", source_file=source_file, target_file=target_file)
+    )
+
+    assert mock_wrapper.call_args.args[2] == FAVORITES_SENTINEL
+    assert mock_wrapper.call_args.args[3] is None  # target name untouched
+
+
+def test_target_my_collection_normalized_to_favorites_sentinel(
+    mocker, capsys, monkeypatch, tmp_path
+):
+    """Triangulation: "Mi colección" as target name becomes the sentinel too,
+    so the service adds tracks into the target account's favorites."""
+    monkeypatch.chdir(tmp_path)
+    source_file, target_file = _session_files(tmp_path)
+    source = mocker.Mock()
+    target = mocker.Mock()
+    source.check_login.return_value = True
+    target.check_login.return_value = True
+    mocker.patch(
+        "spotify_to_tidal.cli.commands.tidal_copy.open_tidal_session",
+        side_effect=[source, target],
+    )
+    mock_wrapper = mocker.patch(
+        "spotify_to_tidal.cli.commands.tidal_copy.copy_tidal_playlist_between_accounts_wrapper",
+        return_value={"matched": 0, "total": 0, "not_found": 0, "cancelled": False},
+    )
+
+    run_tidal_copy(
+        _make_ctx(playlist="Chill", target_name="Mi colección",
+                  source_file=source_file, target_file=target_file)
+    )
+
+    assert mock_wrapper.call_args.args[2] == "Chill"
+    assert mock_wrapper.call_args.args[3] == FAVORITES_SENTINEL
 
 
 # --- SCN-003: missing session file fails fast --------------------------------

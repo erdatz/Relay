@@ -41,6 +41,9 @@ def format_summary_line(
     rate: float,
     cancelled: bool,
     not_found: int,
+    skipped: int = 0,
+    source_total: int = 0,
+    failed: list | None = None,
 ) -> str:
     """Render the single-line ``SUMMARY <json>`` contract (design D2).
 
@@ -55,6 +58,10 @@ def format_summary_line(
         "rate": round(float(rate), 1),
         "cancelled": bool(cancelled),
         "not_found": not_found,
+        "skipped": skipped,
+        "source_total": source_total,
+        "failed": (failed or [])[:200],
+        "failed_count": len(failed or []),
     }
     return "SUMMARY " + json.dumps(payload, ensure_ascii=False)
 
@@ -75,6 +82,9 @@ def emit_summary(stats: dict, elapsed: float, status: str = "ok") -> None:
             rate=matched / elapsed if elapsed else 0.0,
             cancelled=bool(stats.get("cancelled", False)),
             not_found=stats.get("not_found", 0),
+            skipped=stats.get("skipped", 0),
+            source_total=stats.get("source_total", 0),
+            failed=stats.get("failed"),
         ),
         file=sys.stderr,
     )

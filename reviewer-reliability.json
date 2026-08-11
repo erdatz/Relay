@@ -1,0 +1,59 @@
+{
+  "evidence": [
+    "274 passed in 27.33s (full suite, pytest -q)",
+    "75 passed on unit-scoped files for this change (formatters, tidal_copy, tidal_list, ytmusic_sync, tidal_patches, spotify_sync_service, tidal_copy_service)",
+    "add_multiple_tracks_to_playlist 4-tuple return compatible with all callers: tidal_copy_service unpacks 4; spotify_sync_service/reimport_not_found/tidal_export discard the value",
+    "resolve_session_path consistent between tidal_list fail-fast check and open_tidal_session (both resolve the same RELAY_SESSION_DIR path)",
+    "SUMMARY fields skipped/source_total/failed default to 0/None so st/yt commands stay backward compatible",
+    "asyncio.wait FIRST_COMPLETED progress loop preserves result order by index and is portable across Python 3.10-3.14"
+  ],
+  "findings": [
+    {
+      "id": "R3-num-tracks-none",
+      "location": "src/spotify_to_tidal/cli/commands/tidal_list.py:74",
+      "severity": "WARNING",
+      "claim": "count = pl.num_tracks if pl.num_tracks > 0 else 0 raises TypeError if the Tidal API ever returns None for an unknown playlist track count (only negative values are guarded). Informational: low likelihood (tidalapi returns int, -1 means unknown), accepted as follow-up debt in this stabilization commit.",
+      "proof_refs": [
+        "changed-hunk:src/spotify_to_tidal/cli/commands/tidal_list.py:74"
+      ],
+      "evidence_class": "inferential",
+      "causal_disposition": "introduced"
+    },
+    {
+      "id": "R3-progress-duplication",
+      "location": "src/spotify_to_tidal/services/tidal_copy_service.py:76",
+      "severity": "SUGGESTION",
+      "claim": "The stderr PROGRESS contract emitter (same \r-prefix + flush pattern) is duplicated in three modules (spotify_sync_service, tidal_copy_service, ytmusic_sync command); contract drift between copies would silently break the Electron parser. Accepted as debt for this stabilization commit; consolidation into one shared helper is a follow-up.",
+      "proof_refs": [
+        "changed-hunk:src/spotify_to_tidal/services/tidal_copy_service.py:76",
+        "changed-hunk:src/spotify_to_tidal/services/spotify_sync_service.py:52",
+        "changed-hunk:src/spotify_to_tidal/cli/commands/ytmusic_sync.py:20"
+      ],
+      "evidence_class": "inferential",
+      "causal_disposition": "introduced"
+    }
+  ],
+  "inspection": {
+    "paths": [
+      ".atl/.skill-registry.cache.json",
+      ".atl/skill-registry.md",
+      "src/spotify_to_tidal/cli/app.py",
+      "src/spotify_to_tidal/cli/commands/tidal_copy.py",
+      "src/spotify_to_tidal/cli/commands/tidal_list.py",
+      "src/spotify_to_tidal/cli/commands/ytmusic_sync.py",
+      "src/spotify_to_tidal/cli/formatters.py",
+      "src/spotify_to_tidal/providers/tidal/patches.py",
+      "src/spotify_to_tidal/services/spotify_sync_service.py",
+      "src/spotify_to_tidal/services/tidal_copy_service.py",
+      "tests/unit/cli/test_formatters.py",
+      "tests/unit/cli/test_tidal_copy.py",
+      "tests/unit/cli/test_tidal_list.py",
+      "tests/unit/cli/test_ytmusic_sync.py",
+      "tests/unit/providers/test_tidal_patches.py",
+      "tests/unit/services/test_spotify_sync_service.py",
+      "tests/unit/services/test_tidal_copy_service.py"
+    ],
+    "status": "completed"
+  },
+  "subject_hash": "sha256:fac866225890b3b7bc88db1385eb1880d8835182b1d908991c1c666aa75c9f9b"
+}

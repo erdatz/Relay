@@ -255,3 +255,139 @@ def test_sync_all_playlists_isolates_failed_playlist(mocker):
     )
 
     assert stats == {"total": 2, "matched": 1, "not_found": 1}
+
+
+# --- PROGRESS: progreso en vivo a stderr (contrato de la app de escritorio) ---
+def test_sync_playlists_wrapper_emits_progress_per_playlist(mocker, capsys):
+    """_sync_all_playlists streams PROGRESS after each finished playlist
+    (accumulated matched over the estimated total of the batch)."""
+    import asyncio
+
+    from spotify_to_tidal.services import spotify_sync_service as svc
+
+    async def _fake(spotify_session, tidal_session, sp, td, config, track_cache, failure_cache):
+        return {"total": 10, "matched": 8, "not_found": 2}
+
+    mocker.patch.object(svc, "sync_playlist", new=_fake)
+
+    asyncio.run(
+        svc._sync_all_playlists(
+            None, None,
+            [({"name": "A", "tracks": {"total": 10}}, None)],
+            None, None, None,
+        )
+    )
+
+    progress = [
+        l.rsplit("\r", 1)[-1]
+        for l in capsys.readouterr().err.splitlines()
+        if "PROGRESS " in l
+    ]
+    assert progress == ["PROGRESS 8 10 2"]
+
+
+def test_sync_playlists_wrapper_emits_progress_accumulated(mocker, capsys):
+    """With several playlists the PROGRESS lines accumulate matched/not_found
+    against the batch-wide estimated total (completion order is not fixed)."""
+    import asyncio
+
+    from spotify_to_tidal.services import spotify_sync_service as svc
+
+    async def _fake(spotify_session, tidal_session, sp, td, config, track_cache, failure_cache):
+        if sp["name"] == "A":
+            return {"total": 10, "matched": 8, "not_found": 2}
+        return {"total": 5, "matched": 5, "not_found": 0}
+
+    mocker.patch.object(svc, "sync_playlist", new=_fake)
+
+    asyncio.run(
+        svc._sync_all_playlists(
+            None, None,
+            [
+                ({"name": "A", "tracks": {"total": 10}}, None),
+                ({"name": "B", "tracks": {"total": 5}}, None),
+            ],
+            None, None, None,
+        )
+    )
+
+    progress = [
+        l.rsplit("\r", 1)[-1]
+        for l in capsys.readouterr().err.splitlines()
+        if "PROGRESS " in l
+    ]
+    assert sorted(progress) == sorted(
+        ["PROGRESS 8 15 2", "PROGRESS 13 15 2"]
+    )
+
+
+def test_search_new_tracks_streams_progress_with_callback(mocker, capsys, tmp_path):
+    """search_new_tracks_on_tidal reports PROGRESS every 5 tracks when a
+    progress callback is wired (used by the favorites path)."""
+    import asyncio
+    from types import SimpleNamespace as _SN
+
+    from spotify_to_tidal.config import AppConfig
+    from spotify_to_tidal.infrastructure.cache import (
+        MatchFailureDatabase,
+        TrackMatchCache,
+    )
+    from spotify_to_tidal.services import spotify_sync_service as svc
+
+    async def _found(*args, **kwargs):
+        return _SN(id=999)
+
+    mocker.patch.object(svc, "repeat_on_request_error", new=_found)
+    mocker.patch.object(svc, "write_simple_not_found_log")
+
+    fc = MatchFailureDatabase(str(tmp_path / "p.db"))
+    tc = TrackMatchCache()
+    config = AppConfig({"max_concurrency": 1, "rate_limit": 10})
+    tracks = [
+        {"id": f"t{i}", "name": f"Song {i}", "artists": [{"name": "A"}]}
+        for i in range(12)
+    ]
+
+    asyncio.run(
+        svc.search_new_tracks_on_tidal(
+            None, tracks, "pl", config, tc, fc,
+            progress_cb=lambda done, total: svc._emit_progress(done, total, 0),
+        )
+    )
+
+    progress = [
+        l.rsplit("\r", 1)[-1]
+        for l in capsys.readouterr().err.splitlines()
+        if "PROGRESS " in l
+    ]
+    assert progress == ["PROGRESS 5 12 0", "PROGRESS 10 12 0", "PROGRESS 12 12 0"]
+
+
+def test_sync_favorites_add_loop_emits_progress_every_10(mocker, capsys):
+    """The favorites add loop streams PROGRESS every 10 tracks (and at the
+    end), matching the Tidal→Tidal contract."""
+    from spotify_to_tidal.infrastructure.cache import TrackMatchCache
+    from spotify_to_tidal.services import spotify_sync_service as svc
+
+    track_cache = TrackMatchCache()
+    tracks = []
+    for i in range(1, 13):
+        track_cache.insert((f"s{i}", 100 + i))
+        tracks.append({"id": f"s{i}"})
+    _patch_favorites_pipeline(mocker, tracks=tracks, existing=[])
+    tidal = _make_tidal_session(mocker)
+
+    svc.sync_favorites_wrapper(
+        mocker.Mock(),
+        tidal,
+        SimpleNamespace(max_concurrency=1, rate_limit=10),
+        track_cache=track_cache,
+        failure_cache=_failure_cache_stub(),
+    )
+
+    progress = [
+        l.rsplit("\r", 1)[-1]
+        for l in capsys.readouterr().err.splitlines()
+        if "PROGRESS " in l
+    ]
+    assert progress == ["PROGRESS 10 12 0", "PROGRESS 12 12 0"]

@@ -127,22 +127,30 @@ def add_multiple_tracks_to_playlist(
     track_ids: List[int],
     chunk_size: int = 20,
     cancel_check=None,
-) -> tuple[int, int, bool]:
+    progress_cb=None,
+) -> tuple[int, int, bool, List[int]]:
     """Add ``track_ids`` in chunks, retrying silently-skipped tracks one by one.
 
     When ``cancel_check`` is provided it is consulted at every chunk
     boundary (≤ 50 tracks); returning True stops the copy early. Returns
     ``(matched, not_found, cancelled)`` so callers can report partial
-    results (design D3).
+    results (design D3) and tell the user WHICH tracks could not
+    be copied (not just how many).
+
+    ``progress_cb`` (optional) is called after every chunk with
+    ``(matched, total, not_found)`` so callers can stream live progress
+    (the ``PROGRESS`` contract consumed by the desktop app).
     """
     matched = 0
     not_found = 0
+    total = len(track_ids)
+    failed_ids: List[int] = []
     for offset in tqdm(
         range(0, len(track_ids), chunk_size),
         desc="Adding new tracks to Tidal playlist",
     ):
         if cancel_check is not None and cancel_check():
-            return matched, not_found, True
+            return matched, not_found, True, failed_ids
         chunk = track_ids[offset : offset + chunk_size]
         safe_reparse(playlist)
         added: list = []
@@ -172,6 +180,9 @@ def add_multiple_tracks_to_playlist(
                         f"Skipping track that Tidal refused to add: {track_id}"
                     )
                     not_found += 1
+                    failed_ids.append(track_id)
         else:
             matched += len(added)
-    return matched, not_found, False
+        if progress_cb is not None:
+            progress_cb(matched, total, not_found)
+    return matched, not_found, False, failed_ids

@@ -92,6 +92,12 @@ const state = {
   stUri: "",
   playlistName: "Mis favoritos",
   ttSource: TT_SOURCE_FAVORITES, // playlist de la cuenta origen (D7)
+  ttTargetMode: "favorites", // destino tt: "favorites" | "existing" | "new"
+  ttTargetName: "", // nombre de la playlist existente elegida como destino
+  ttSourcePlaylists: null, // listas reales cargadas (Electron): origen y destino
+  ttTargetPlaylists: null,
+  ttListsLoading: false,
+  ttListsError: false,
   syncTimer: null,
   syncDone: false,
   syncStarting: false,
@@ -107,10 +113,12 @@ const state = {
 /* ---------- Referencias ---------- */
 const $ = (id) => document.getElementById(id);
 
-// El <option> del select de origen no puede ejecutar JS: sincronizamos
-// su value con la fuente de verdad de tt-copy.js (LOW: drift silencioso).
+// El <option> de los selects tt no puede ejecutar JS: sincronizamos su
+// value con la fuente de verdad de tt-copy.js (LOW: drift silencioso).
 const ttFavoritesOption = $("ttFavoritesOption");
 if (ttFavoritesOption) ttFavoritesOption.value = TT_SOURCE_FAVORITES;
+const ttTargetFavoritesOption = $("ttTargetFavoritesOption");
+if (ttTargetFavoritesOption) ttTargetFavoritesOption.value = TT_SOURCE_FAVORITES;
 
 const screens = {
   1: document.querySelector('[data-step="1"]'),
@@ -149,7 +157,17 @@ function routeTotal() {
 }
 
 function selectionScope() {
-  if (state.route === "tt") return { playlists: 1, songs: REAL ? 0 : TIDAL_FAVORITES };
+  if (state.route === "tt") {
+    if (REAL && state.ttSourcePlaylists) {
+      // Listas reales cargadas: el conteo del ítem origen elegido se conoce.
+      const sourceName = state.ttSource || TT_SOURCE_FAVORITES;
+      const item = state.ttSourcePlaylists.find((p) =>
+        p.isFavorites ? sourceName === TT_SOURCE_FAVORITES : p.name === sourceName
+      );
+      return { playlists: 1, songs: item ? item.count : 0 };
+    }
+    return { playlists: 1, songs: REAL ? 0 : TIDAL_FAVORITES };
+  }
   if (REAL && state.route === "st") {
     if (state.stMode === "all") return { playlists: null, songs: 0 }; // "Todo": la biblioteca entera
     if (state.stMode === "favorites") return { playlists: 1, songs: 0 };
@@ -195,6 +213,9 @@ function isValidSpotifyUri(uri) {
 function reviewScopeReady() {
   if (state.route === "tt") {
     if ($("ttSourceSelect").value === "__custom__" && !state.ttSource.trim()) return false;
+    // Destino: favoritos y playlist existente no piden nombre; solo
+    // "Crear playlist nueva…" (y la demo) lo exigen.
+    if (REAL && state.ttTargetMode !== "new") return true;
     return Boolean(state.playlistName.trim());
   }
   if (REAL && state.route === "st") {
@@ -215,7 +236,7 @@ function openReview() {
   $("reviewPlaylists").textContent = scopeLabel(summary);
   $("reviewSongs").textContent = summary.songs ? `${summary.songs.toLocaleString("es-ES")} canciones` : "Se calculará durante la sincronización";
   $("reviewTargetRow").hidden = state.route !== "tt";
-  $("reviewTarget").textContent = state.playlistName || "Mis favoritos";
+  $("reviewTarget").textContent = ttTargetLabel();
   $("reviewBackdrop").hidden = false;
   $("reviewPanel").hidden = false;
   $("reviewPanel").setAttribute("tabindex", "-1");
@@ -338,15 +359,20 @@ function updateDock() {
     if (state.route === "tt") {
       // Origen: sentinel de favoritos por defecto; si eligió "Otra
       // playlist…" debe escribir el nombre para poder continuar.
-      // Además la playlist destino necesita un nombre (F2).
+      // Destino: solo el modo "Crear playlist nueva…" (y la demo)
+      // requiere nombre; favoritos/playlist existente no (F2).
       const customActive = $("ttSourceSelect").value === "__custom__";
-      const noName = !state.playlistName.trim();
-      next.disabled = (customActive && !state.ttSource.trim()) || noName;
-      hint.textContent = noName
-        ? "Escribe un nombre para la playlist en la cuenta destino"
-        : customActive
-          ? "Escribe el nombre de la playlist en la cuenta origen"
-          : "La playlist se crea o actualiza en la cuenta destino en cada sincronización";
+      const needName = !REAL || state.ttTargetMode === "new";
+      const noName = needName && !state.playlistName.trim();
+      const noSource = customActive && !state.ttSource.trim();
+      next.disabled = noSource || noName;
+      hint.textContent = noSource
+        ? "Escribe el nombre de la playlist en la cuenta origen"
+        : noName
+          ? "Escribe un nombre para la playlist en la cuenta destino"
+          : customActive
+            ? "La playlist se copia con su nombre a la cuenta destino"
+            : "La playlist se crea o actualiza en la cuenta destino en cada sincronización";
     } else if (state.route === "st" && REAL) {
       const uriMode = state.stMode === "uri";
       const uriOk = isValidSpotifyUri(state.stUri.trim());
@@ -554,6 +580,7 @@ async function realAuth(name) {
       : name === "tidalTarget" ? envState.tidalTarget
       : envState.ytmusicOk;
     if (ok) {
+      if (name === "tidalSource" || name === "tidalTarget") invalidateTtLists();
       markConnected(name, "Conectado");
       $("dockHint").textContent = "";
       return;
@@ -582,6 +609,7 @@ async function logoutProvider(name) {
   } catch (err) {
     res = { ok: false, error: (err && err.message) ? err.message : String(err) };
   }
+  if (name === "tidalSource" || name === "tidalTarget") invalidateTtLists();
   await refreshEnv();
   applyEnvToConnect();
   $("dockHint").textContent = res.ok
@@ -628,21 +656,7 @@ function renderSelect() {
   $("selectTools").hidden = isTt || (REAL && state.route === "st");
 
   if (isTt) {
-    $("ttSourceBlock").hidden = false;
-    $("nameHint").textContent = REAL
-      ? "Se crea o actualiza en la cuenta destino en cada sincronización."
-      : `Se copiarán ${TIDAL_FAVORITES} favoritos. La playlist se crea o actualiza en cada sincronización.`;
-    const sel = $("ttSourceSelect");
-    const custom = $("ttSourceCustom");
-    if (state.ttSource && state.ttSource !== TT_SOURCE_FAVORITES) {
-      sel.value = "__custom__";
-      custom.value = state.ttSource;
-      custom.hidden = false;
-    } else {
-      sel.value = TT_SOURCE_FAVORITES;
-      custom.value = "";
-      custom.hidden = true;
-    }
+    renderTtSelects();
     updateDock();
     return;
   }
@@ -653,6 +667,208 @@ function renderSelect() {
   }
 
   if (!REAL && !state.played) loadPlaylists();
+}
+
+/* ---------- Ruta tt: listas reales de Tidal (Electron) ---------- */
+
+/* Etiqueta legible del destino elegido (tt): favoritos, playlist existente
+   o el nombre nuevo escrito por el usuario. */
+function ttTargetLabel() {
+  if (REAL && state.ttTargetMode === "existing") {
+    return state.ttTargetName || "Mis favoritos";
+  }
+  if (REAL && state.ttTargetMode === "new") {
+    return state.playlistName || "Mis favoritos";
+  }
+  if (REAL) return "Mis favoritos";
+  return state.playlistName || "Mis favoritos";
+}
+
+/* ¿Existe un <option> con ese value en el select? (los nombres de playlist
+   pueden contener comillas: nada de selectores CSS interpolados). */
+function ttSelectHasOption(select, value) {
+  for (const opt of select.options) {
+    if (opt.value === value) return true;
+  }
+  return false;
+}
+
+/* Value del select destino según el estado (favoritos por defecto). */
+function ttTargetSelectValue() {
+  if (state.ttTargetMode === "new") return "__new__";
+  if (state.ttTargetMode === "existing" && state.ttTargetName) {
+    return state.ttTargetName;
+  }
+  return TT_SOURCE_FAVORITES;
+}
+
+/* Hint del bloque destino según el modo elegido. */
+function updateTtTargetHint() {
+  const hint = $("ttTargetHint");
+  if (!hint) return;
+  hint.textContent =
+    state.ttTargetMode === "favorites"
+      ? "Se crea o actualiza en la cuenta destino en cada sincronización."
+      : state.ttTargetMode === "existing"
+        ? "Se actualiza en cada sincronización."
+        : "Se creará una playlist nueva con ese nombre en la cuenta destino.";
+}
+
+/* Restaura la selección de origen del usuario tras repoblar el select: una
+   playlist de la lista se marca directamente; cualquier otro nombre va al
+   modo "Otra playlist…" (manual). */
+function restoreTtSourceSelection() {
+  const sel = $("ttSourceSelect");
+  const custom = $("ttSourceCustom");
+  if (state.ttSource && state.ttSource !== TT_SOURCE_FAVORITES) {
+    if (ttSelectHasOption(sel, state.ttSource)) {
+      sel.value = state.ttSource;
+      custom.value = "";
+      custom.hidden = true;
+      return;
+    }
+    sel.value = "__custom__";
+    custom.value = state.ttSource;
+    custom.hidden = false;
+    return;
+  }
+  sel.value = TT_SOURCE_FAVORITES;
+  custom.value = "";
+  custom.hidden = true;
+}
+
+/* Render del paso 2 de la ruta tt. Demo: igual que antes (select estático de
+   origen + input de nombre). Electron: selects de origen/destino reales con
+   las listas cargadas; sin listas se cargan (o se muestra el error). */
+function renderTtSelects() {
+  $("ttSourceBlock").hidden = false;
+  const sel = $("ttSourceSelect");
+  const custom = $("ttSourceCustom");
+  if (!REAL) {
+    $("ttTargetBlock").hidden = true;
+    $("nameBlock").hidden = false;
+    $("nameHint").textContent =
+      `Se copiarán ${TIDAL_FAVORITES} favoritos. La playlist se crea o actualiza en cada sincronización.`;
+    if (state.ttSource && state.ttSource !== TT_SOURCE_FAVORITES) {
+      sel.value = "__custom__";
+      custom.value = state.ttSource;
+      custom.hidden = false;
+    } else {
+      sel.value = TT_SOURCE_FAVORITES;
+      custom.value = "";
+      custom.hidden = true;
+    }
+    return;
+  }
+
+  $("ttTargetBlock").hidden = false;
+  $("nameBlock").hidden = state.ttTargetMode !== "new";
+  $("nameHint").textContent =
+    "La playlist se crea nueva en la cuenta destino al sincronizar.";
+  updateTtTargetHint();
+  if (!state.ttSourcePlaylists || !state.ttTargetPlaylists) {
+    // Sin listas aún: restaurar solo lo posible y disparar la carga.
+    const tgtVal = ttTargetSelectValue();
+    $("ttTargetSelect").value = ttSelectHasOption($("ttTargetSelect"), tgtVal)
+      ? tgtVal
+      : TT_SOURCE_FAVORITES;
+    if (!state.ttListsError) loadTidalLists();
+    return;
+  }
+  populateTtSelects();
+  restoreTtSourceSelection();
+  $("ttTargetSelect").value = ttTargetSelectValue();
+  updateTtTargetHint();
+}
+
+/* Rellena los selects de origen/destino con las listas reales de ambas
+   cuentas (favoritos primero, luego playlists, luego la opción manual). */
+function populateTtSelects() {
+  const src = $("ttSourceSelect");
+  const tgt = $("ttTargetSelect");
+  const srcFav = state.ttSourcePlaylists.find((p) => p.isFavorites);
+
+  src.innerHTML = "";
+  const favOpt = document.createElement("option");
+  favOpt.value = TT_SOURCE_FAVORITES;
+  favOpt.textContent = srcFav
+    ? `Mis favoritos (${srcFav.count.toLocaleString("es-ES")} canciones)`
+    : "Mis favoritos";
+  src.appendChild(favOpt);
+  state.ttSourcePlaylists.forEach((p) => {
+    if (p.isFavorites) return;
+    const opt = document.createElement("option");
+    opt.value = p.name;
+    opt.textContent = p.name;
+    src.appendChild(opt);
+  });
+  const customOpt = document.createElement("option");
+  customOpt.value = "__custom__";
+  customOpt.textContent = "Otra playlist…";
+  src.appendChild(customOpt);
+
+  tgt.innerHTML = "";
+  const favOptT = document.createElement("option");
+  favOptT.value = TT_SOURCE_FAVORITES;
+  favOptT.textContent = "Mis favoritos";
+  tgt.appendChild(favOptT);
+  state.ttTargetPlaylists.forEach((p) => {
+    if (p.isFavorites) return;
+    const opt = document.createElement("option");
+    opt.value = p.name;
+    opt.textContent = p.name;
+    tgt.appendChild(opt);
+  });
+  const newOpt = document.createElement("option");
+  newOpt.value = "__new__";
+  newOpt.textContent = "Crear playlist nueva…";
+  tgt.appendChild(newOpt);
+}
+
+/* Invalida la caché de listas tt: la próxima visita a la pantalla 2
+   (o un loadTidalLists(force)) relee las playlists reales. Sin esto una
+   playlist creada o renombrada en la cuenta destino no aparecería en el
+   select hasta reiniciar la app. */
+function invalidateTtLists() {
+  state.ttSourcePlaylists = null;
+  state.ttTargetPlaylists = null;
+}
+
+/* Carga en paralelo las playlists reales de las dos cuentas de la copia.
+   Al terminar puebla los selects; en error muestra la línea de reintento.
+   Con force=true ignora la caché (botón "Actualizar listas"). */
+async function loadTidalLists(force) {
+  if (state.ttListsLoading) return;
+  if (force) invalidateTtLists();
+  if (state.ttSourcePlaylists && state.ttTargetPlaylists) return;
+  state.ttListsLoading = true;
+  state.ttListsError = false;
+  const errEl = $("ttListsError");
+  errEl.hidden = true;
+  try {
+    const [src, tgt] = await Promise.all([
+      window.relay.listTidalPlaylists("source"),
+      window.relay.listTidalPlaylists("target"),
+    ]);
+    if (!src.ok) throw new Error(src.error || "no se pudo listar la cuenta origen");
+    if (!tgt.ok) throw new Error(tgt.error || "no se pudo listar la cuenta destino");
+    state.ttSourcePlaylists = src.items;
+    state.ttTargetPlaylists = tgt.items;
+    populateTtSelects();
+    restoreTtSourceSelection();
+    $("ttTargetSelect").value = ttTargetSelectValue();
+    updateTtTargetHint();
+  } catch (e) {
+    state.ttListsError = true;
+    errEl.hidden = false;
+    $("ttListsErrorText").textContent =
+      (e && e.message)
+        ? `No se pudieron cargar tus playlists de Tidal: ${e.message}`
+        : "No se pudieron cargar tus playlists de Tidal. Revisa la conexión de las cuentas o vuelve a conectarlas.";
+  } finally {
+    state.ttListsLoading = false;
+    updateDock();
+  }
 }
 
 /* Lista real de YouTube Music */
@@ -838,16 +1054,17 @@ $("playlistName").addEventListener("input", (e) => {
   updateDock();
 });
 
-/* Origen de la copia (tt): sentinel de favoritos por defecto (D7) u
-   otra playlist nombrada de la cuenta origen. */
+/* Origen de la copia (tt): sentinel de favoritos por defecto (D7), una
+   playlist real de la lista cargada, u otra playlist nombrada (manual). */
 $("ttSourceSelect").addEventListener("change", (e) => {
+  const v = e.target.value;
   const custom = $("ttSourceCustom");
-  custom.hidden = e.target.value !== "__custom__";
-  if (e.target.value !== "__custom__") {
-    state.ttSource = TT_SOURCE_FAVORITES;
-    custom.value = "";
-  } else {
+  custom.hidden = v !== "__custom__";
+  if (v === "__custom__") {
     state.ttSource = custom.value.trim();
+  } else {
+    state.ttSource = v; // sentinel (favoritos) o nombre de playlist real
+    custom.value = "";
   }
   updateDock();
 });
@@ -855,6 +1072,44 @@ $("ttSourceSelect").addEventListener("change", (e) => {
 $("ttSourceCustom").addEventListener("input", (e) => {
   state.ttSource = e.target.value.trim();
   updateDock();
+});
+
+/* Destino de la copia (tt): favoritos (default), playlist existente de la
+   lista real, o "Crear playlist nueva…" que revela el input de nombre. */
+$("ttTargetSelect").addEventListener("change", (e) => {
+  const v = e.target.value;
+  if (v === "__new__") {
+    state.ttTargetMode = "new";
+    state.ttTargetName = "";
+  } else if (v === TT_SOURCE_FAVORITES) {
+    state.ttTargetMode = "favorites";
+    state.ttTargetName = "";
+  } else {
+    state.ttTargetMode = "existing";
+    state.ttTargetName = v;
+  }
+  $("nameBlock").hidden = !(REAL && state.ttTargetMode === "new");
+  updateTtTargetHint();
+  updateDock();
+});
+
+/* Reintento de la carga de listas tt tras un error (Electron). */
+$("btnRetryTtLists").addEventListener("click", () => {
+  if (REAL && state.route === "tt") loadTidalLists(true);
+});
+
+/* Refresco manual de las listas tt (Electron): una playlist creada o
+   renombrada en la cuenta destino se ve sin reiniciar la app. */
+$("btnRefreshTtLists").addEventListener("click", () => {
+  if (!REAL || state.route !== "tt" || state.ttListsLoading) return;
+  const btn = $("btnRefreshTtLists");
+  const prev = btn.textContent;
+  btn.disabled = true;
+  btn.textContent = "Actualizando…";
+  loadTidalLists(true).then(() => {
+    btn.disabled = false;
+    btn.textContent = prev;
+  });
 });
 
 /* Modos de sync de Spotify (real) */
@@ -943,6 +1198,7 @@ async function startSyncReal(route) {
   $("ringCount").textContent = "preparando la sincronización";
   $("ringBar").style.strokeDashoffset = String(RING_C * 0.63);
   $("ring").classList.add("is-live");
+  $("ring").classList.remove("is-warn");
   $("statMatched").textContent = "0";
   $("statMissing").textContent = "0";
   $("statRate").textContent = "—";
@@ -959,16 +1215,33 @@ async function startSyncReal(route) {
   } else if (route === "yt") {
     options = { playlists: [...state.selected] };
   } else {
-    // tt (D7): playlist de la cuenta origen + nombre en la cuenta destino
+    // tt (D7): playlist de la cuenta origen + destino elegido.
+    // Favoritos como destino exige el sentinel (el servicio lo interpreta);
+    // playlist existente lleva su nombre exacto; "nueva" el nombre escrito.
+    let targetName;
+    if (state.ttTargetMode === "favorites") {
+      targetName = TT_SOURCE_FAVORITES;
+    } else if (state.ttTargetMode === "existing") {
+      targetName = state.ttTargetName;
+    } else {
+      targetName = state.playlistName;
+    }
     options = {
       source: state.ttSource || TT_SOURCE_FAVORITES,
-      targetName: state.playlistName,
+      targetName,
     };
   }
 
   const offLine = window.relay.onSyncLine((line) => {
     const clean = cleanLogLine(line);
     if (!clean) return;
+    // Las líneas PROGRESS (progreso en vivo) y SUMMARY (contrato D2) actualizan
+    // el estado pero no ensucian el log visual: el JSON del SUMMARY no es
+    // legible para el usuario (los números ya se ven en el anillo y stats).
+    if (/^(PROGRESS|SUMMARY) /.test(clean)) {
+      if (SummaryParser.handleLine(state.realStats, clean)) updateRealStats();
+      return;
+    }
     addLog(clean, /error|could not|no se pudo/i.test(clean) ? "err" : undefined);
     if (SummaryParser.handleLine(state.realStats, clean)) updateRealStats();
   });
@@ -980,6 +1253,7 @@ async function startSyncReal(route) {
     offLine();
     offExit();
     $("ring").classList.remove("is-live");
+    $("ring").classList.toggle("is-warn", state.realStats.not_found > 0);
     state.lastExit = res;
 
     // Fallback: si el CLI mandó el SUMMARY dentro de sync:exit (main.js
@@ -994,6 +1268,11 @@ async function startSyncReal(route) {
       state.realStats, res, wasCancelled
     );
     state.lastStatus = status;
+    // La sync pudo crear o actualizar playlists en la cuenta destino:
+    // invalidar la caché de listas tt para que la próxima pantalla 2
+    // relea las playlists reales (una playlist nueva creada en la
+    // cuenta destino no aparecería en el select si no).
+    if (state.route === "tt") invalidateTtLists();
 
     if (status === "ok") {
       if (state.realStats.total) updateRealStats();
@@ -1001,6 +1280,9 @@ async function startSyncReal(route) {
         $("ringPct").textContent = "Listo";
         $("ringCount").textContent = "sincronización completa";
         $("ringBar").style.strokeDashoffset = "0";
+      }
+      if (state.realStats.skipped > 0) {
+        addLog(`${state.realStats.skipped.toLocaleString("es-ES")} pistas ya estaban en la cuenta destino y se omitieron`, "ok");
       }
       const completedWithIssues = state.realStats.not_found > 0;
       addLog(completedWithIssues ? "Sincronización completada con incidencias" : "Sincronización completada", completedWithIssues ? "warn" : "ok");
@@ -1170,6 +1452,9 @@ $("btnNext").addEventListener("click", () => {
     state.syncDone = false;
     state.played = false;
     state.cancelRequested = false;
+    // El usuario pudo crear playlists nuevas en la cuenta destino
+    // después de la sync: releer las listas tt al volver a elegir.
+    if (REAL && state.route === "tt") invalidateTtLists();
     goTo(2);
   }
 });
@@ -1275,7 +1560,7 @@ function renderResultsDemo() {
   if (isTt) {
     $("ttBlock").hidden = false;
     $("missingBlock").hidden = true;
-    $("ttPlaylistName").textContent = state.playlistName;
+    $("ttPlaylistName").textContent = ttTargetLabel();
     return;
   }
 
@@ -1313,19 +1598,30 @@ async function renderResultsReal() {
     : (s.status === "error" || (state.lastExit && !state.lastExit.ok)
         ? "failed"
         : (missing > 0 ? "completed-with-issues" : "completed"));
+  // total del SUMMARY = pistas NUEVAS; el hero muestra el total real de la
+  // playlist origen (nuevas + ya existentes omitidas por dedup).
+  const sourceTotal = s.total + s.skipped;
   setResultState(status, status === "cancelled"
     ? "La sincronización se canceló; se muestran los resultados parciales."
     : status === "failed"
       ? "La sincronización no terminó. Revisa el registro y vuelve a intentarlo."
-      : missing > 0 ? `${s.matched} encontradas y ${missing} no encontradas.` : "Todas las pistas procesadas se copiaron.");
+      : isTt
+        ? (s.skipped > 0
+            ? `${s.matched} copiadas, ${s.skipped} ya existentes${missing > 0 ? `, ${missing} no se pudieron copiar` : ""}.`
+            : missing > 0 ? `${s.matched} copiadas y ${missing} no se pudieron copiar.` : "Todas las pistas se copiaron.")
+        : missing > 0 ? `${s.matched} encontradas y ${missing} no encontradas.` : "Todas las pistas procesadas se copiaron.");
 
-  $("resultHeroLabel").textContent = isTt ? "favoritos en Tidal" : "pistas en Tidal";
-  $("resultBig").textContent = s.total ? `${s.matched} / ${s.total}` : "Sin datos";
+  $("resultHeroLabel").textContent = isTt ? "canciones en la cuenta destino" : "pistas en Tidal";
+  // Ruta tt: el hero más compacto deja ver la lista de no copiadas sin scroll.
+  $("resultHero").classList.toggle("result-hero--compact", isTt);
+  $("resultBig").textContent = s.total ? `${s.matched} / ${sourceTotal}` : "Sin datos";
 
-  $("resultLabelPlaylists").textContent = isTt ? "Favoritos" : "Playlists sincronizadas";
-  $("resultPlaylists").textContent = isTt ? (s.total ? String(s.total) : "Sin datos") : String(s.playlists);
-  $("resultLabelMissing").textContent = isTt ? "Copiadas" : "No encontradas";
-  $("resultMissing").textContent = s.total ? String(missing) : "Sin datos";
+  $("resultLabelPlaylists").textContent = isTt ? "Copiadas" : "Playlists sincronizadas";
+  $("resultPlaylists").textContent = isTt ? (s.total ? String(s.matched) : "Sin datos") : String(s.playlists);
+  $("resultLabelMissing").textContent = isTt ? "Ya existentes" : "No encontradas";
+  $("resultMissing").textContent = isTt
+    ? (s.total ? String(s.skipped) : "Sin datos")
+    : (s.total ? String(missing) : "Sin datos");
   $("resultMissing").classList.toggle("stat__value--warn", !isTt && missing > 0);
   $("resultTime").textContent = elapsed ? fmtTime(elapsed) : "No disponible";
   $("resultLabelTime").textContent = "Tiempo total";
@@ -1334,8 +1630,18 @@ async function renderResultsReal() {
 
   if (isTt) {
     $("ttBlock").hidden = false;
-    $("missingBlock").hidden = true;
-    $("ttPlaylistName").textContent = state.playlistName;
+    // Las pistas que no se pudieron copiar van ANTES de "Tu playlist":
+    // es la información que el usuario busca al abrir resultados.
+    const ttEl = $("ttBlock");
+    const missingEl = $("missingBlock");
+    if (ttEl.nextElementSibling === missingEl) {
+      missingEl.parentNode.insertBefore(missingEl, ttEl);
+    }
+    $("ttPlaylistName").textContent = ttTargetLabel();
+    $("ttSkippedLine").textContent = s.skipped > 0
+      ? `${s.skipped.toLocaleString("es-ES")} canciones ya estaban en la cuenta destino y se omitieron`
+      : "Se actualiza en cada sincronización.";
+    renderTtFailedList(s);
     return;
   }
 
@@ -1352,14 +1658,20 @@ async function renderResultsReal() {
   list.innerHTML = "";
 
   // El bridge actual abre el archivo más reciente; no distingue formatos.
+  $("missingTitle").textContent = "No encontradas en Tidal";
   $("btnExportCsv").textContent = "Abrir lista";
   $("btnExportCsv").hidden = false;
   $("btnExportTxt").hidden = true;
 
-  const shown = Math.min(res.lines.length, 50);
-  setMissingCount(res.lines.length, shown);
-  $("missingBlock").hidden = res.lines.length === 0;
-  res.lines.slice(0, 50).forEach((line) => {
+  // Los archivos arrancan con cabeceras ("=====", "Playlist: X"): no
+  // son pistas y no deben renderizarse como ítems.
+  const trackLines = res.lines.filter(
+    (l) => !/^=+$/.test(l.trim()) && !/^Playlist: /i.test(l.trim())
+  );
+  const shown = Math.min(trackLines.length, 50);
+  setMissingCount(trackLines.length, shown);
+  $("missingBlock").hidden = trackLines.length === 0;
+  trackLines.slice(0, 50).forEach((line) => {
     const li = document.createElement("li");
     li.className = "missing__item";
     const [song, ...rest] = line.split(" - ");
@@ -1371,6 +1683,37 @@ async function renderResultsReal() {
     artistEl.textContent = rest.length ? ` · ${rest.join(" - ")}` : "";
     songEl.appendChild(artistEl);
     li.appendChild(songEl);
+    list.appendChild(li);
+  });
+}
+
+/* Lista de pistas que no se pudieron copiar (ruta tt). La fuente es el
+   SUMMARY de ESTA corrida (state.realStats.failed), no un archivo de una
+   corrida anterior; por eso los botones de exportación se ocultan. */
+function renderTtFailedList(s) {
+  const failed = s.failed || [];
+  const count = s.failed_count || failed.length;
+  const list = $("missingList");
+  list.innerHTML = "";
+  $("missingTitle").textContent =
+    count > 0 ? `No se pudieron copiar (${count})` : "No se pudieron copiar";
+  $("btnExportCsv").hidden = true;
+  $("btnExportTxt").hidden = true;
+  $("missingBlock").hidden = count === 0;
+  if (count === 0) return;
+  const shown = Math.min(failed.length, 50);
+  setMissingCount(count, shown);
+  failed.slice(0, shown).forEach((m) => {
+    const li = document.createElement("li");
+    li.className = "missing__item";
+    const song = document.createElement("span");
+    song.className = "missing__song";
+    song.textContent = m.name || "Tema desconocido";
+    const artist = document.createElement("span");
+    artist.className = "missing__artist";
+    artist.textContent = ` · ${m.artist || "Artista desconocido"}`;
+    song.appendChild(artist);
+    li.appendChild(song);
     list.appendChild(li);
   });
 }

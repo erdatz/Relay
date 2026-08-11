@@ -75,6 +75,18 @@ def _build_parser() -> argparse.ArgumentParser:
         default=".session_target.yml",
         help="target account Tidal session file (default: .session_target.yml)",
     )
+    parser.add_argument(
+        "--tidal-list-playlists",
+        action="store_true",
+        help="list the playlists of a Tidal account (favorites first) and exit",
+    )
+    parser.add_argument(
+        "--tidal-session-file",
+        dest="tidal_list_session_file",
+        metavar="PATH",
+        default=".session.yml",
+        help="Tidal session file to list playlists from (default: .session.yml)",
+    )
 
     # YouTube Music flags
     parser.add_argument(
@@ -190,6 +202,13 @@ def main() -> None:
         from .commands.ytmusic_sync import run_analyze_or_sync
 
         run_analyze_or_sync(ctx)
+        return
+
+    # --- Tidal: list playlists (Tidal → Tidal route source picker) -----------
+    if args.tidal_list_playlists:
+        from .commands.tidal_list import run_list
+
+        run_list(ctx)
         return
 
     # --- Tidal-only command -------------------------------------------------

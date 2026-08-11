@@ -16,6 +16,19 @@ from ..formatters import emit_summary, format_analyze_stats, format_sync_stats
 
 __all__ = ["run_analyze_or_sync"]
 
+
+def _emit_progress(done: int, total: int, *_extra) -> None:
+    """Stream one ``PROGRESS <done> <total> 0`` line to stderr (flush).
+
+    The desktop app (Electron) consumes these lines to render live progress;
+    stderr + flush keeps them flowing even when stdout is block-buffered.
+    """
+    # El \r inicial pisa la barra tqdm que puede estar a mitad de linea en
+    # el mismo flujo (tqdm no termina con \n): asi la linea PROGRESS queda
+    # limpia para el parser de la app (el pump de Electron toma el tail
+    # posterior al ultimo \r) y no se fusiona con la barra.
+    print(f"\rPROGRESS {done} {total} 0", file=sys.stderr, flush=True)
+
 log = logging.getLogger(__name__)
 
 
@@ -65,7 +78,8 @@ def _run_ytmusic_sync(ctx) -> None:
 
     if args.ytmusic_analyze or (args.ytmusic_dry and not args.ytmusic_sync):
         _, _, stats = analyze_ytmusic_against_tidal(
-            yt, tidal, playlist_id, output_dir=output_dir
+            yt, tidal, playlist_id, output_dir=output_dir,
+            progress_callback=_emit_progress,
         )
         print("\n" + format_analyze_stats(stats))
     else:
@@ -76,6 +90,7 @@ def _run_ytmusic_sync(ctx) -> None:
             playlist_id,
             target_playlist_name=target_name,
             output_dir=output_dir,
+            progress_callback=_emit_progress,
         )
         print("\n" + format_sync_stats(target.name, stats))
         if output_dir:

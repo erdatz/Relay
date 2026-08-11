@@ -41,11 +41,13 @@ def test_add_multiple_tracks_retries_chunk_before_individual(mocker):
         playlist, "add", side_effect=[RuntimeError("boom"), [1, 2]]
     )
     mocker.patch.object(playlist, "_reparse", return_value=True)
-    matched, not_found, cancelled = add_multiple_tracks_to_playlist(
+    matched, not_found, cancelled, failed_ids = add_multiple_tracks_to_playlist(
         playlist, [1, 2], chunk_size=2
     )
     assert matched == 2
     assert not_found == 0
+    assert cancelled is False
+    assert failed_ids == []
     assert add.call_count == 2
 
 
@@ -64,11 +66,12 @@ def test_add_multiple_tracks_counts_not_found_after_retries(mocker):
         playlist, "add", side_effect=RuntimeError("add failed")
     )
     mocker.patch.object(playlist, "_reparse", return_value=True)
-    matched, not_found, cancelled = add_multiple_tracks_to_playlist(
+    matched, not_found, cancelled, failed_ids = add_multiple_tracks_to_playlist(
         playlist, [99], chunk_size=1
     )
     assert matched == 0
     assert not_found == 1
+    assert failed_ids == [99]
     # chunk: 2 attempts (raise, raise → fallthrough with added=[]) then
     # per-track: 2 attempts (raise, raise → else → not_found)
     assert add.call_count == 4
@@ -128,3 +131,42 @@ def test_remove_tracks_retries_then_raises(mocker):
 
     with pytest.raises(RuntimeError, match="Could not remove"):
         remove_tracks_from_playlist(playlist, [1])
+
+
+def test_add_multiple_tracks_reports_progress_per_chunk(mocker):
+    """progress_cb is called after every chunk with (matched, total, not_found)
+    so callers can stream live progress (the PROGRESS contract)."""
+    playlist = _FakePlaylist(num_tracks=0)
+    mocker.patch.object(playlist, "_reparse", return_value=True)
+    calls = []
+
+    matched, not_found, cancelled, failed_ids = add_multiple_tracks_to_playlist(
+        playlist,
+        [1, 2, 3, 4, 5],
+        chunk_size=2,
+        progress_cb=lambda m, t, n: calls.append((m, t, n)),
+    )
+
+    assert matched == 5
+    assert not_found == 0
+    assert cancelled is False
+    assert calls == [(2, 5, 0), (4, 5, 0), (5, 5, 0)]
+
+
+def test_add_multiple_tracks_progress_counts_not_found(mocker):
+    """A refused track is reflected in the progress callback's not_found."""
+    playlist = _FakePlaylist(num_tracks=0)
+    mocker.patch.object(playlist, "add", side_effect=RuntimeError("refused"))
+    mocker.patch.object(playlist, "_reparse", return_value=True)
+    calls = []
+
+    matched, not_found, cancelled, failed_ids = add_multiple_tracks_to_playlist(
+        playlist,
+        [99],
+        chunk_size=1,
+        progress_cb=lambda m, t, n: calls.append((m, t, n)),
+    )
+
+    assert matched == 0
+    assert not_found == 1
+    assert calls == [(0, 1, 1)]

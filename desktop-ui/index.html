@@ -243,18 +243,34 @@
       </div>
 
       <div class="tt-source-block" id="ttSourceBlock" hidden>
-        <label class="field-label" for="ttSourceSelect">Playlist de la cuenta origen</label>
+        <div class="field-label-row">
+          <label class="field-label" for="ttSourceSelect">Playlist de la cuenta origen</label>
+          <button class="link-btn" id="btnRefreshTtLists" type="button">Actualizar listas</button>
+        </div>
         <select class="field-input" id="ttSourceSelect">
           <option id="ttFavoritesOption" value="Favorites / Tracks">Favoritos (toda tu biblioteca)</option>
           <option value="__custom__">Otra playlist…</option>
         </select>
         <input class="field-input" id="ttSourceCustom" type="text" placeholder="Nombre de la playlist en la cuenta origen" hidden>
         <p class="field-hint">Los favoritos cuentan como una playlist de la cuenta origen.</p>
+        <div class="playlist-error" id="ttListsError" hidden role="alert">
+          <p id="ttListsErrorText">No se pudieron cargar tus playlists de Tidal. Revisa la conexión de las cuentas o vuelve a conectarlas.</p>
+          <button class="btn btn--secondary btn--sm" id="btnRetryTtLists" type="button">Reintentar</button>
+        </div>
+      </div>
+
+      <div class="tt-target-block" id="ttTargetBlock" hidden>
+        <label class="field-label" for="ttTargetSelect">Playlist en la cuenta destino</label>
+        <select class="field-input" id="ttTargetSelect">
+          <option id="ttTargetFavoritesOption" value="Favorites / Tracks">Mis favoritos</option>
+          <option value="__new__">Crear playlist nueva…</option>
+        </select>
+        <p class="field-hint" id="ttTargetHint">Se crea o actualiza en la cuenta destino en cada sincronización.</p>
       </div>
 
       <div class="name-block" id="nameBlock" hidden>
         <label class="field-label" for="playlistName">Playlist en la cuenta destino</label>
-        <input class="field-input" id="playlistName" type="text" value="Mis favoritos" maxlength="60" spellcheck="false">
+        <input class="field-input" id="playlistName" type="text" value="Mis favoritos" maxlength="60" spellcheck="false" placeholder="Nombre de la playlist en la cuenta destino">
         <p class="field-hint" id="nameHint">Se copiarán 342 favoritos. La playlist se crea o actualiza en cada sincronización.</p>
       </div>
 
@@ -400,7 +416,7 @@
 
       <div class="result-status" id="resultStatus" role="status" aria-live="polite">Estado: pendiente</div>
 
-      <div class="result-hero">
+      <div class="result-hero" id="resultHero">
         <span class="result-hero__big" id="resultBig">0 / 0</span>
         <span class="result-hero__label" id="resultHeroLabel">pistas en Tidal</span>
       </div>
@@ -431,7 +447,7 @@
         <ul class="missing__list">
           <li class="missing__item">
             <span class="missing__song" id="ttPlaylistName">Mis favoritos</span>
-            <span class="missing__artist">Se actualiza en cada sincronización</span>
+            <span class="missing__artist" id="ttSkippedLine">Se actualiza en cada sincronización</span>
           </li>
         </ul>
       </div>
@@ -439,7 +455,7 @@
       <div class="missing" id="missingBlock">
         <div class="missing__head">
           <div>
-            <h2>No encontradas en Tidal</h2>
+            <h2 id="missingTitle">No encontradas en Tidal</h2>
             <p class="missing__count" id="missingCount"></p>
           </div>
           <div class="missing__exports">

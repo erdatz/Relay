@@ -754,6 +754,26 @@ body.is-real .desktop {
   color: var(--danger);
 }
 
+/* Refresco manual de las listas tt (una playlist nueva en la cuenta
+   destino debe poder verse sin reiniciar la app). */
+.field-label-row {
+  display: flex;
+  align-items: baseline;
+  justify-content: space-between;
+  gap: 12px;
+}
+
+.field-label-row .link-btn {
+  font-size: 12px;
+  padding: 2px 4px;
+}
+
+.field-label-row .link-btn:disabled {
+  color: var(--text-faint);
+  text-decoration: none;
+  cursor: default;
+}
+
 /* ---------- Modos de sync reales (Electron) ---------- */
 .mode-block { max-width: 720px; }
 
@@ -932,6 +952,13 @@ body.is-real .desktop {
   filter: drop-shadow(0 0 6px rgba(201, 247, 63, 0.35));
 }
 
+/* Sync terminada con pistas que no se pudieron copiar: el anillo pasa a
+   ámbar para que el usuario vea la incidencia antes de abrir resultados. */
+.ring.is-warn .ring__bar {
+  stroke: var(--warn);
+  filter: drop-shadow(0 0 6px rgba(232, 179, 75, 0.35));
+}
+
 .ring__center {
   position: absolute;
   inset: 0;
@@ -1103,6 +1130,14 @@ body.is-real .desktop {
 .result-hero__label {
   font-size: 13px;
   color: var(--text-faint);
+}
+
+.result-hero--compact {
+  margin-bottom: 18px;
+}
+
+.result-hero--compact .result-hero__big {
+  font-size: 40px;
 }
 
 .result-grid {

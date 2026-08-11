@@ -14,7 +14,10 @@ import time
 
 from ...infrastructure.session_paths import resolve_session_path
 from ...providers.tidal import open_tidal_session
-from ...services.tidal_copy_service import copy_tidal_playlist_between_accounts_wrapper
+from ...services.tidal_copy_service import (
+    copy_tidal_playlist_between_accounts_wrapper,
+    normalize_playlist_name,
+)
 from ..formatters import emit_summary
 
 __all__ = ["CANCEL_SENTINEL", "cancel_requested", "run_tidal_copy"]
@@ -66,8 +69,9 @@ def run_tidal_copy(ctx) -> None:
         stats = copy_tidal_playlist_between_accounts_wrapper(
             source,
             target,
-            args.tidal_copy_playlist,
-            args.tidal_copy_target_name,
+            normalize_playlist_name(args.tidal_copy_playlist)
+            or args.tidal_copy_playlist,
+            normalize_playlist_name(args.tidal_copy_target_name),
             cancel_check=cancel_requested,
         )
     except Exception as e:  # noqa: BLE001

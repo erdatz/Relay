@@ -60,6 +60,16 @@
     return args;
   }
 
+  /* Args del listado real de playlists de una cuenta (ruta tt): una sola
+     sesión, la del archivo de la cuenta pedida (REQ-107/D8). */
+  function buildTidalListArgs(account) {
+    return [
+      "-m", "spotify_to_tidal",
+      "--tidal-list-playlists",
+      "--tidal-session-file", sessionFileForAccount(account),
+    ];
+  }
+
   /* Chequeo per-account del entorno (REQ-107/D8): io inyectado
      ({ exists(name), dirEntries[] }) para verificar sin tocar fs.
      spotifyToken = existe algún .cache-<username> (spotipy); el viejo
@@ -81,6 +91,7 @@
     sessionFileForAccount,
     tidalAuthSnippet,
     buildTidalCopyArgs,
+    buildTidalListArgs,
     checkSessions,
   };
 });

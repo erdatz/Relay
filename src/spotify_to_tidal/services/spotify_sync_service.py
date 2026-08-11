@@ -14,7 +14,8 @@ from __future__ import annotations
 
 import asyncio
 import logging
-from typing import List, Mapping, Sequence
+import sys
+from typing import Callable, List, Mapping, Sequence
 
 import spotipy
 import tidalapi
@@ -47,6 +48,19 @@ from ..providers.tidal import (
 )
 
 log = logging.getLogger(__name__)
+
+
+def _emit_progress(matched: int, total: int, not_found: int) -> None:
+    """Stream one ``PROGRESS <matched> <total> <not_found>`` line to stderr.
+
+    The desktop app (Electron) consumes these lines to render live progress;
+    stderr + flush keeps them flowing even when stdout is block-buffered.
+    """
+    # El \r inicial pisa la barra tqdm que puede estar a mitad de linea en
+    # el mismo flujo (tqdm no termina con \n): asi la linea PROGRESS queda
+    # limpia para el parser de la app (el pump de Electron toma el tail
+    # posterior al ultimo \r) y no se fusiona con la barra.
+    print(f"\rPROGRESS {matched} {total} {not_found}", file=sys.stderr, flush=True)
 
 __all__ = [
     # Async core
@@ -210,6 +224,7 @@ async def search_new_tracks_on_tidal(
     config: AppConfig,
     track_cache: TrackMatchCache,
     failure_cache: MatchFailureDatabase,
+    progress_cb: Callable[[int, int], None] | None = None,
 ) -> None:
     """Search Tidal for every unseen Spotify track and update ``track_cache``."""
     # Warm the failure cache in a single SELECT — turns N round-trips
@@ -232,16 +247,47 @@ async def search_new_tracks_on_tidal(
         max_concurrency=config.max_concurrency, rate_limit=config.rate_limit
     )
     async with limiter.run():
-        results = await atqdm.gather(
-            *[
-                repeat_on_request_error(
-                    tidal_search, t, limiter, tidal_session, failure_cache
+        if progress_cb is None:
+            results = await atqdm.gather(
+                *[
+                    repeat_on_request_error(
+                        tidal_search, t, limiter, tidal_session, failure_cache
+                    )
+                    for t in tracks_to_search
+                ],
+                desc=task_description,
+                return_exceptions=True,
+            )
+        else:
+            # Progreso en vivo por track buscado (mismo contrato PROGRESS);
+            # el orden de los resultados se preserva por índice. asyncio.wait
+            # con FIRST_COMPLETED es portable entre 3.10 y 3.14 (el contrato
+            # de as_completed cambió en 3.14: devuelve corrutinas, no tasks).
+            tasks = {
+                asyncio.create_task(
+                    repeat_on_request_error(
+                        tidal_search, t, limiter, tidal_session, failure_cache
+                    )
+                ): idx
+                for idx, t in enumerate(tracks_to_search)
+            }
+            results = [None] * len(tasks)
+            done = 0
+            total = len(tasks)
+            pending = set(tasks)
+            while pending:
+                done_set, pending = await asyncio.wait(
+                    pending, return_when=asyncio.FIRST_COMPLETED
                 )
-                for t in tracks_to_search
-            ],
-            desc=task_description,
-            return_exceptions=True,
-        )
+                for fut in done_set:
+                    idx = tasks[fut]
+                    try:
+                        results[idx] = fut.result()
+                    except Exception as exc:  # noqa: BLE001
+                        results[idx] = exc
+                    done += 1
+                    if done % 5 == 0 or done == total:
+                        progress_cb(done, total)
 
     # Write outcomes to cache + log file
     not_found_lines: list[str] = []
@@ -408,7 +454,9 @@ async def sync_favorites(
 
     populate_track_match_cache(spotify_tracks, old_tidal_tracks, track_cache)
     await search_new_tracks_on_tidal(
-        tidal_session, spotify_tracks, "Favorites", config, track_cache, failure_cache
+        tidal_session, spotify_tracks, "Favorites", config, track_cache,
+        failure_cache,
+        progress_cb=lambda done, total: _emit_progress(done, total, 0),
     )
 
     existing_favorite_ids = {t.id for t in old_tidal_tracks}
@@ -423,7 +471,11 @@ async def sync_favorites(
             max_concurrency=config.max_concurrency, rate_limit=config.rate_limit
         )
         async with limiter.run():
-            for tidal_id in tqdm(new_ids, desc="Adding new tracks to Tidal favorites"):
+            loop_matched = 0
+            loop_not_found = 0
+            for idx, tidal_id in enumerate(
+                tqdm(new_ids, desc="Adding new tracks to Tidal favorites")
+            ):
                 await limiter.acquire()
                 try:
                     await repeat_on_request_error(
@@ -431,6 +483,7 @@ async def sync_favorites(
                         tidal_session.user.favorites.add_track,
                         tidal_id,
                     )
+                    loop_matched += 1
                 except Exception as e:  # noqa: BLE001
                     # Failed after retries: report and continue; the next
                     # run will retry it (not yet in Tidal favorites).
@@ -440,6 +493,9 @@ async def sync_favorites(
                         tidal_id,
                         e,
                     )
+                    loop_not_found += 1
+                if (idx + 1) % 10 == 0 or idx + 1 == len(new_ids):
+                    _emit_progress(loop_matched, len(new_ids), loop_not_found)
     else:
         log.info("No new tracks to add to Tidal favorites")
 
@@ -492,8 +548,28 @@ async def _sync_all_playlists(
                 failure_cache,
             )
 
+    # Progreso en vivo: cada playlist que termina emite el acumulado sobre
+    # el total estimado de tracks (el SUMMARY final corrige los números).
+    total_estimate = sum(
+        (sp.get("tracks") or {}).get("total") or 0 for sp, _ in playlists
+    )
+    done_pl = 0
+    matched_acum = 0
+    not_found_acum = 0
+
+    async def _tracked(pair: tuple[dict, tidalapi.Playlist | None]) -> dict:
+        nonlocal done_pl, matched_acum, not_found_acum
+        stats = await _one(pair)
+        if isinstance(stats, dict):
+            done_pl += 1
+            matched_acum += stats.get("matched", 0)
+            not_found_acum += stats.get("not_found", 0)
+            if total_estimate > 0:
+                _emit_progress(matched_acum, total_estimate, not_found_acum)
+        return stats
+
     results = await asyncio.gather(
-        *(_one(p) for p in playlists), return_exceptions=True
+        *(_tracked(p) for p in playlists), return_exceptions=True
     )
     total = {"total": 0, "matched": 0, "not_found": 0}
     for stats in results:

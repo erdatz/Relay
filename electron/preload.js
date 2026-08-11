@@ -43,6 +43,9 @@ contextBridge.exposeInMainWorld("relay", {
   // Listado real de playlists de YouTube Music
   listYtmusic: () => ipcRenderer.invoke("list:ytmusic"),
 
+  // Listado real de playlists de una cuenta Tidal (ruta tt)
+  listTidalPlaylists: (account) => ipcRenderer.invoke("list:tidal-playlists", account),
+
   // Ventana
   winMinimize: () => ipcRenderer.send("win:minimize"),
   winMaximize: () => ipcRenderer.send("win:maximize"),

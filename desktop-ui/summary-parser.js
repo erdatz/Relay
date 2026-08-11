@@ -21,6 +21,10 @@
   // consumidor directo puede pasar líneas con terminación \r\n.
   const SUMMARY_RE = /^SUMMARY ([^\r\n]+)\r?$/;
   const BANNER_RE = /^\[(\d+)\/(\d+)\]\r?$/;
+  // Progreso en vivo (contrato PROGRESS del backend, ruta tt):
+  // PROGRESS <matched> <total> <not_found> — actualiza el bucket actual
+  // sin esperar al SUMMARY final (D2 se mantiene para el cierre).
+  const PROGRESS_RE = /^PROGRESS (\d+) (\d+) (\d+)\r?$/;
   // Fallback legacy (CLIs antiguos sin SUMMARY): los mismos regex que
   // app.js usaba, ahora convertidos al mismo modelo de buckets (D4).
   const ANALYZE_RE = /Analyzed \d+ tracks in [\d.]+s?: (\d+) matched, (\d+) not found/;
@@ -45,6 +49,9 @@
       matched: 0,
       total: 0,
       not_found: 0,
+      skipped: 0, // pistas ya presentes en el destino (dedup, ruta tt)
+      failed: [], // detalle {id,name,artist} de pistas no copiadas (ruta tt)
+      failed_count: 0, // total real de fallidas (la lista viaja capada)
       rate: 0,
       status: null, // último status del SUMMARY (ok|cancelled|error)
       playlists: 0,
@@ -55,6 +62,7 @@
     let matched = 0;
     let total = 0;
     let not_found = 0;
+    let skipped = 0;
     let elapsed = 0;
     let complete = true;
     const keys = Object.keys(stats.jobs);
@@ -63,6 +71,7 @@
       matched += job.matched;
       total += job.total;
       not_found += job.not_found;
+      skipped += job.skipped || 0;
       if (job.matched > 0) {
         if (job.rate > 0) elapsed += job.matched / job.rate;
         else complete = false; // un job sin rate invalida la mezcla
@@ -71,6 +80,7 @@
     stats.matched = matched;
     stats.total = total;
     stats.not_found = not_found;
+    stats.skipped = skipped;
     stats.rate = complete && elapsed > 0 ? matched / elapsed : 0;
     stats.playlists = keys.length;
   }
@@ -83,10 +93,16 @@
       matched: Number(payload.matched) || 0,
       total: Number(payload.total) || 0,
       not_found: Number(payload.not_found) || 0,
+      skipped: Number(payload.skipped) || 0,
       rate: Number(payload.rate) || 0,
       status: payload.status || "ok",
     };
     stats.status = payload.status || "ok";
+    // Detalle de fallidas: la lista viaja capada (200) con el total real en
+    // failed_count; el último SUMMARY manda (los flujos multi-playlist no
+    // usan el detalle — solo la ruta tt la consume).
+    stats.failed = Array.isArray(payload.failed) ? payload.failed : [];
+    stats.failed_count = Number(payload.failed_count) || stats.failed.length;
     _recompute(stats);
     return true;
   }
@@ -114,9 +130,31 @@
      línea cambió el estado de stats. */
   function handleLine(stats, line) {
     if (!line) return false;
+    // Las líneas PROGRESS llegan precedidas de \r cuando pisan una barra
+    // tqdm en el mismo flujo (el pump de Electron toma el tail posterior al
+    // último \r; el consumo directo puede traerlo embebido).
+    line = line.replace(/\r/g, "");
     const banner = BANNER_RE.exec(line);
     if (banner) {
       stats.currentJob = parseInt(banner[1], 10) - 1;
+      return true;
+    }
+    // Progreso parcial en vivo: pisa el bucket actual (como el SUMMARY,
+    // pero sin status) para que el anillo avance durante la copia.
+    const progress = PROGRESS_RE.exec(line);
+    if (progress) {
+      const job = stats.jobs[stats.currentJob] || {
+        matched: 0,
+        total: 0,
+        not_found: 0,
+        rate: 0,
+        status: "ok",
+      };
+      job.matched = parseInt(progress[1], 10);
+      job.total = parseInt(progress[2], 10);
+      job.not_found = parseInt(progress[3], 10);
+      stats.jobs[stats.currentJob] = job;
+      _recompute(stats);
       return true;
     }
     const payload = parseSummaryLine(line);
