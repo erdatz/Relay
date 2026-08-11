@@ -1,12 +1,18 @@
-# spotify_to_tidal — refactored
+# Relay
 
-CLI tool to sync music between **Spotify**, **YouTube Music** and **Tidal**. Built for large libraries — ISRC fast-path, fuzzy matching, retry/rate-limit handling, parallel processing.
+Desktop app to sync music between **Spotify**, **YouTube Music** and **Tidal**. Built for large libraries — ISRC fast-path, fuzzy matching, retry/rate-limit handling, parallel processing.
+
+Relay has two parts:
+
+- **Shell**: Tauri v2 (Rust) desktop app in `src-tauri/` with a vanilla-JS frontend (`src-tauri/ui/`).
+- **Engine**: a Python CLI (`spotify_to_tidal`) in `src/spotify_to_tidal/`, spawned per operation. The frontend talks to it through the `window.relay` contract and the IPC commands in `src-tauri/src/commands.rs`.
 
 ---
 
 ## Requirements
 
 - **Python ≥ 3.10**
+- **Node.js + Rust** (only for the desktop shell; the CLI alone needs just Python)
 - A [Spotify Developer](https://developer.spotify.com/dashboard/applications) app (client ID + secret)
 - A Tidal account (free or premium)
 
@@ -16,24 +22,28 @@ CLI tool to sync music between **Spotify**, **YouTube Music** and **Tidal**. Bui
 
 ```bash
 # 1. Clone
-git clone <repo>
-cd spotify_to_tidal-refactored
+git clone git@github.com:erdatz/Relay.git
+cd Relay
 
-# 2. Create venv + install
+# 2. Create venv + install the engine
 python -m venv .venv
 
 # Windows:  .venv\Scripts\Activate.ps1
 # Linux/Mac: source .venv/bin/activate
 
 pip install --upgrade pip
-pip install -e .
+pip install -e ".[dev]"
 
 # 3. Configure
 cp example_config.yml config.yml    # Windows: copy example_config.yml config.yml
 # Edit config.yml with your Spotify credentials
 
-# 4. Run
+# 4. Run the CLI (engine only)
 spotify_to_tidal --help
+
+# 5. Or run the desktop app (needs Rust + Node)
+npm install
+npm run dev
 ```
 
 > **Windows note:** if `python` isn't on PATH, use `py -3 -m venv .venv` instead.
@@ -55,10 +65,11 @@ Optional settings: `sync_playlists` (sync only specific playlists), `excluded_pl
 
 ### YouTube Music (optional)
 
-The Electron app uses the official Google OAuth desktop flow: the user clicks
+The desktop app uses the official Google OAuth desktop flow: the user clicks
 **Continue with Google**, chooses an account in the system browser, and returns
 to Relay automatically. Relay only requests read access to YouTube and stores
-the renewable token encrypted with the operating system credential store.
+the renewable token encrypted with the operating system credential store
+(Rust `keyring`: Credential Manager on Windows, Secret Service on Linux).
 
 Publisher setup (once per distributed app, not once per user):
 
@@ -121,19 +132,32 @@ Make sure the venv is active before running any command.
 ### Spotify → Tidal
 
 ```bash
-spotify_to_tidal                                    # all playlists + favorites
-spotify_to_tidal --uri <PLAYLIST_ID>                # single playlist
-spotify_to_tidal --sync-favorites                   # only favorites
+spotify_to_tidal                                     # all playlists + favorites
+spotify_to_tidal --uri <PLAYLIST_ID>                 # single playlist
+spotify_to_tidal --spotify-playlists <ID> [<ID>...]  # specific playlists
+spotify_to_tidal --sync-favorites                    # only favorites
 spotify_to_tidal --tidal-favorites-to-playlist "Name"  # Tidal liked → shareable playlist
+```
+
+### Tidal → Tidal
+
+```bash
+spotify_to_tidal --tidal-list-playlists              # list a Tidal account's playlists
+spotify_to_tidal --tidal-copy-playlist <SOURCE>      # copy favorites (or a named
+  --tidal-copy-source-file .session_source.yml       # playlist) between two accounts
+  --tidal-copy-target-file .session_target.yml
 ```
 
 ### YouTube Music → Tidal
 
 ```bash
-spotify_to_tidal --ytmusic-list                     # list playlists
-spotify_to_tidal --ytmusic-analyze <ID>             # preview matches + CSV/TXT export
-spotify_to_tidal --ytmusic-sync <ID>                # full sync (analyze + create + add)
-spotify_to_tidal --ytmusic-liked                    # sync liked songs
+spotify_to_tidal --ytmusic-list                      # list playlists (liked songs first)
+spotify_to_tidal --ytmusic-analyze <ID>              # preview matches + CSV/TXT export
+spotify_to_tidal --ytmusic-sync <ID>                 # full sync (analyze + create + add)
+spotify_to_tidal --ytmusic-sync <ID> --ytmusic-target-name "Name"  # custom Tidal playlist name
+spotify_to_tidal --ytmusic-liked                     # sync liked songs
+spotify_to_tidal --ytmusic-analyze <ID> --ytmusic-dry  # stats only, nothing written
+spotify_to_tidal --ytmusic-output-dir <DIR>          # where CSV/TXT exports land
 ```
 
 ### Reimport not-found tracks
@@ -146,10 +170,11 @@ spotify_to_tidal_reimport --input "songs not found.txt" --playlist <TIDAL_PLAYLI
 
 ## Desktop app (Relay)
 
-The GUI shell was migrated from Electron to **Tauri v2** (Rust): `src-tauri/`
-holds the shell, `src-tauri/ui/` the frontend assets (vanilla JS, no build
-step), and the Python CLI remains the engine, spawned per operation. The
-frontend contract (`window.relay`) is unchanged.
+The GUI shell is **Tauri v2** (Rust): `src-tauri/` holds the shell, `src-tauri/ui/`
+the frontend assets (vanilla JS, no build step), and the Python CLI remains the
+engine, spawned per operation. The frontend contract (`window.relay`) is stable
+across the IPC commands in `src-tauri/src/commands.rs` and their adapter in
+`src-tauri/ui/relay-adapter.js`.
 
 ```bash
 # dev (needs Rust + the project .venv)
@@ -161,29 +186,23 @@ npm test             # cargo test (shell)
 pytest               # engine
 
 # packaged build (Windows: NSIS installer)
-.venv/Scripts/python -m pip install pyinstaller
-.venv/Scripts/python -m PyInstaller --noconfirm \
-  --distpath src-tauri/binaries --workpath build/pyinstaller \
-  packaging/relay_core.spec     # → src-tauri/binaries/relay-core-*.exe
 npm run build        # → src-tauri/target/release/bundle/nsis/*.exe
 ```
 
-Key differences from the old Electron shell:
+How the pieces fit together:
 
-- **Auth entry points**: the old `python -c` snippets became
-  `spotify_to_tidal.scripts.auth_desktop` (PyInstaller binaries cannot take
-  `-c`); the packaged engine routes by module name
-  (`packaging/relay_engine.py`).
-- **Secure token store**: Electron `safeStorage` → Rust `keyring` (Credential
-  Manager on Windows, Secret Service on Linux).
-- **Google OAuth Desktop**: ported to Rust (`src-tauri/src/oauth.rs`, PKCE +
-  loopback en 127.0.0.1); el renderer nunca recibe tokens.
+- **Auth entry points**: the engine exposes `spotify_to_tidal.scripts.auth_desktop`
+  as the desktop entry point (PyInstaller binaries cannot take `python -c`).
+- **Secure token store**: OS credential store via Rust `keyring` — tokens never
+  touch the renderer.
+- **Google OAuth Desktop**: implemented in Rust (`src-tauri/src/oauth.rs`, PKCE +
+  loopback on 127.0.0.1); the renderer never receives tokens.
 - **config.yml**: in dev it lives at the repo root; in a packaged install it
   is created per-user under the app data dir on first run.
 - The engine is bundled as `relay-core.exe` (PyInstaller onefile) via
   `bundle.externalBin`; in dev the shell uses the project `.venv` directly.
 
-QA mode (same flags as the old Electron shell):
+QA mode (same flags as the legacy Electron shell):
 
 ```bash
 RELAY_QA=1 npm run dev -- --smoke   # env:check end-to-end, exit 0
@@ -208,16 +227,15 @@ Tests are split by layer (`tests/unit/domain/`, `tests/unit/providers/`, etc.) s
 
 ```
 src/spotify_to_tidal/
-├── domain/         # Pure logic — no I/O, no third-party imports
-│   ├── models/     # Track, Playlist, MatchResult
-│   ├── matching/   # Text normalization, scoring
-│   └── exports/    # CSV + TXT writers
-├── providers/      # External API adapters (spotify/, tidal/, ytmusic/)
-├── services/       # Use-case orchestrators
-├── infrastructure/ # Cache, rate limiter, retry
-├── config/         # YAML loader + typed schema
-├── cli/            # argparse entry point + commands/
-└── scripts/        # Standalone tools (reimport_not_found)
+├── domain/          # Pure logic — no I/O, no third-party imports
+│   ├── matching/    # Text normalization, scoring
+│   └── exports/     # CSV + TXT writers
+├── providers/       # External API adapters (spotify/, tidal/, ytmusic/)
+├── services/        # Use-case orchestrators
+├── infrastructure/  # Cache, rate limiter, retry, request governor
+├── config/          # YAML loader + typed schema
+├── cli/             # argparse entry point + commands/
+└── scripts/         # Standalone tools (reimport_not_found, auth_desktop)
 ```
 
 **Dependency flow:** `domain ← providers ← services ← cli/scripts ← shell (Tauri)`
