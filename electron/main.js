@@ -536,6 +536,12 @@ ipcMain.handle("sync:start", async (event, req) => {
         args.push("--playlist", options.playlistName.trim());
       }
       jobs.push(args);
+    } else if (options.mode === "playlists") {
+      // F1b: N playlists específicas por id (checkbox list de la ruta st).
+      if (!Array.isArray(options.playlistIds) || options.playlistIds.length === 0) {
+        return { ok: false, error: "Lista de playlists inválida" };
+      }
+      jobs.push(["-m", "spotify_to_tidal", "--spotify-playlists", ...options.playlistIds]);
     } else if (options.mode === "uri") {
       if (typeof options.uri !== "string" || !options.uri) return { ok: false, error: "Falta la URI a sincronizar" };
       jobs.push(["-m", "spotify_to_tidal", "--uri", options.uri]);

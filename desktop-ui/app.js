@@ -173,6 +173,7 @@ function selectionScope() {
     if (state.stMode === "all") return { playlists: null, songs: 0 }; // "Todo": la biblioteca entera
     if (state.stMode === "favorites") return { playlists: 1, songs: 0 };
     if (state.stMode === "uri") return { playlists: 1, songs: 0 };
+    if (state.stMode === "playlists") return { playlists: state.selected.size, songs: 0 };
   }
   if (REAL && state.route === "yt") {
     // Playlists reales: los ids no están en los datos demo, así que el
@@ -221,6 +222,7 @@ function reviewScopeReady() {
   }
   if (REAL && state.route === "st") {
     if (state.stMode === "uri") return isValidSpotifyUri(state.stUri.trim());
+    if (state.stMode === "playlists") return state.selected.size > 0;
     if (state.stMode === "all" || state.stMode === "favorites") return true;
     return false;
   }
@@ -654,7 +656,10 @@ function renderSelect() {
   const isTt = state.route === "tt";
   $("nameBlock").hidden = !isTt;
   $("realSpotifyBlock").hidden = !(REAL && state.route === "st");
-  $("selectTools").hidden = isTt || (REAL && state.route === "st");
+  // El selector de playlists de Spotify (F1b) aparece solo en el modo
+  // "Elegir playlists" de la ruta st; yt lo usa siempre.
+  $("selectTools").hidden =
+    isTt || (REAL && state.route === "st" && state.stMode !== "playlists");
 
   if (isTt) {
     renderTtSelects();
@@ -664,6 +669,11 @@ function renderSelect() {
 
   if (REAL && state.route === "yt") {
     loadYtPlaylists();
+    return;
+  }
+
+  if (REAL && state.route === "st" && state.stMode === "playlists") {
+    loadSpotifyPlaylists();
     return;
   }
 
@@ -873,6 +883,82 @@ async function loadTidalLists(force) {
 }
 
 /* Lista real de YouTube Music */
+/* Lista real de playlists de Spotify (ruta st, modo "Elegir playlists",
+   F1b): espejo de loadYtPlaylists pero sin la pseudo-playlist de favoritos
+   (los liked songs de Spotify se sincronizan aparte). */
+async function loadSpotifyPlaylists() {
+  const skeleton = $("playlistSkeleton");
+  const list = $("playlistList");
+  const actions = $("selectActions");
+  const error = $("playlistError");
+  const empty = $("playlistEmpty");
+  skeleton.hidden = false;
+  list.hidden = true;
+  actions.hidden = true;
+  error.hidden = true;
+  empty.hidden = true;
+
+  let res;
+  try {
+    res = await window.relay.listSpotify();
+  } catch {
+    skeleton.hidden = true;
+    error.hidden = false;
+    $("selectSub").textContent = "No se pudieron cargar tus playlists de Spotify. Vuelve a conectar la cuenta o revisa tu conexión.";
+    updateDock();
+    return;
+  }
+  skeleton.hidden = true;
+  if (!res.ok) {
+    error.hidden = false;
+    $("selectSub").textContent = "No se pudieron cargar tus playlists de Spotify. Vuelve a conectar la cuenta o revisa tu conexión.";
+    updateDock();
+    return;
+  }
+
+  if (res.items.length === 0) {
+    empty.hidden = false;
+    state.selected = new Set();
+    updateDock();
+    return;
+  }
+
+  list.hidden = false;
+  actions.hidden = false;
+  list.innerHTML = "";
+  state.selected = new Set();
+
+  res.items.forEach((p) => {
+    const li = document.createElement("li");
+    li.className = "playlist-item";
+    const cb = document.createElement("input");
+    cb.type = "checkbox";
+    cb.id = "pl-" + p.id;
+    cb.checked = res.items.length <= 8;
+    if (cb.checked) state.selected.add(p.id);
+
+    const label = document.createElement("label");
+    label.htmlFor = cb.id;
+    label.className = "playlist-item__name";
+    label.textContent = p.name;
+
+    const count = document.createElement("span");
+    count.className = "playlist-item__count";
+    count.textContent = `${p.count} canciones`;
+
+    li.append(cb, label, count);
+    li.addEventListener("click", (e) => {
+      if (e.target === cb) return;
+      cb.checked = !cb.checked;
+      togglePlaylist(cb);
+    });
+    cb.addEventListener("change", () => togglePlaylist(cb));
+    list.appendChild(li);
+  });
+
+  updateDock();
+}
+
 async function loadYtPlaylists() {
   if (ytListInFlight) return;
   ytListInFlight = true;
@@ -1048,6 +1134,9 @@ $("btnSelectNone").addEventListener("click", () => {
 
 $("btnRetryPlaylists").addEventListener("click", () => {
   if (REAL && state.route === "yt") loadYtPlaylists();
+  else if (REAL && state.route === "st" && state.stMode === "playlists") {
+    loadSpotifyPlaylists();
+  }
 });
 
 $("playlistName").addEventListener("input", (e) => {
@@ -1119,6 +1208,12 @@ document.querySelectorAll('input[name="stMode"]').forEach((radio) => {
     state.stMode = radio.value;
     $("stUriInput").hidden = radio.value !== "uri";
     $("stUriHint").hidden = radio.value !== "uri";
+    if (radio.value === "playlists") {
+      $("selectTools").hidden = false;
+      loadSpotifyPlaylists();
+    } else {
+      $("selectTools").hidden = true;
+    }
     updateDock();
   });
 });
@@ -1216,7 +1311,9 @@ async function startSyncReal(route) {
       ? { mode: "reimport", playlistName: state.reimportName }
       : state.stMode === "uri"
         ? { mode: "uri", uri: state.stUri.trim() }
-        : { mode: state.stMode };
+        : state.stMode === "playlists"
+          ? { mode: "playlists", playlistIds: [...state.selected] }
+          : { mode: state.stMode };
   } else if (route === "yt") {
     options = { playlists: [...state.selected] };
   } else {
