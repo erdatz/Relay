@@ -1,0 +1,20 @@
+# Normalize line endings: LF in the repository, LF in the working tree.
+# Fixes edit-tool mismatches (CRLF files break exact-text matching) and
+# silences "LF will be replaced by CRLF" warnings on Windows.
+* text=auto eol=lf
+
+# Windows batch scripts keep CRLF (required by cmd.exe in some cases).
+*.bat text eol=crlf
+*.cmd text eol=crlf
+
+# Explicitly binary (never normalized).
+*.png binary
+*.jpg binary
+*.jpeg binary
+*.gif binary
+*.webp binary
+*.ico binary
+*.exe binary
+*.db binary
+*.pyc binary
+*.lock binary
