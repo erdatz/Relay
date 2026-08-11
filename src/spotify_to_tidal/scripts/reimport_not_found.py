@@ -5,10 +5,11 @@ This is the modernised replacement for the legacy
 
 1. Reads a list of Spotify track ids from ``songs not found.txt``.
 2. Re-runs :func:`spotify_to_tidal.providers.tidal.tidal_search` for
-   each one (no rate-limit, single-threaded — this is a one-off
-   recovery tool).
+   each one (rate-limited with the config's ``max_concurrency`` /
+   ``rate_limit`` — still a one-off recovery tool, but it must stay
+   under Tidal's HTTP 429 threshold on large libraries).
 3. Adds the high-confidence matches to a target Tidal playlist whose
-   name can be configured.
+   name can be configured (created when it does not exist yet).
 
 Run with ``spotify_to_tidal_reimport`` after installing the package.
 """
@@ -17,14 +18,16 @@ from __future__ import annotations
 
 import argparse
 import asyncio
+import time
 from pathlib import Path
 
 from tqdm import tqdm
 
+from ..cli.formatters import emit_summary
 from ..config import load_config
 from ..domain.matching.spotify_tidal import is_high_confidence_match, match_confidence
 from ..infrastructure.cache import get_default_caches
-from ..infrastructure.rate_limiter import NullRateLimiter
+from ..infrastructure.rate_limiter import AsyncRateLimiter
 from ..providers.spotify import open_spotify_session
 from ..providers.tidal import (
     add_multiple_tracks_to_playlist,
@@ -76,6 +79,7 @@ async def _async_main(args: argparse.Namespace) -> int:
         return 1
 
     log("Opening Spotify session")
+    start = time.monotonic()
     spotify = open_spotify_session(config.spotify)
     log("Opening Tidal session")
     tidal = open_tidal_session()
@@ -89,31 +93,34 @@ async def _async_main(args: argparse.Namespace) -> int:
     log(f"Tracks to inspect from {not_found_path.name}: {len(track_ids)}")
 
     failure_cache, _ = get_default_caches()
-    limiter = NullRateLimiter()
+    limiter = AsyncRateLimiter(
+        max_concurrency=config.max_concurrency, rate_limit=config.rate_limit
+    )
 
     recovered: list = []
     unresolved = 0
     errors = 0
 
-    for spotify_id in tqdm(track_ids, desc="Re-checking songs not found"):
-        try:
-            spotify_track = spotify.track(spotify_id)
-            candidate = await tidal_search(
-                spotify_track, limiter, tidal, failure_cache
-            )
-            if candidate and is_high_confidence_match(candidate, spotify_track):
-                score, details = match_confidence(candidate, spotify_track)
-                recovered.append((spotify_track, candidate, score, details))
-                artists = ", ".join(a["name"] for a in spotify_track["artists"])
-                log(
-                    f"FOUND | {spotify_id} | {artists} - {spotify_track['name']} "
-                    f"=> {candidate.name} | score={score:.3f}"
+    async with limiter.run():
+        for spotify_id in tqdm(track_ids, desc="Re-checking songs not found"):
+            try:
+                spotify_track = spotify.track(spotify_id)
+                candidate = await tidal_search(
+                    spotify_track, limiter, tidal, failure_cache
                 )
-            else:
-                unresolved += 1
-        except Exception as e:  # noqa: BLE001
-            errors += 1
-            log(f"ERROR | {spotify_id} | {e}")
+                if candidate and is_high_confidence_match(candidate, spotify_track):
+                    score, details = match_confidence(candidate, spotify_track)
+                    recovered.append((spotify_track, candidate, score, details))
+                    artists = ", ".join(a["name"] for a in spotify_track["artists"])
+                    log(
+                        f"FOUND | {spotify_id} | {artists} - {spotify_track['name']} "
+                        f"=> {candidate.name} | score={score:.3f}"
+                    )
+                else:
+                    unresolved += 1
+            except Exception as e:  # noqa: BLE001
+                errors += 1
+                log(f"ERROR | {spotify_id} | {e}")
 
     log(
         f"Summary: recovered={len(recovered)} unresolved={unresolved} errors={errors}"
@@ -128,12 +135,16 @@ async def _async_main(args: argparse.Namespace) -> int:
             break
 
     if target is None:
-        log("Target playlist not found. Available close matches:")
-        for p in playlists:
-            lower = p.name.lower()
-            if "erd" in lower and "favorite" in lower:
-                log(f"PLAYLIST_CANDIDATE | {p.name}")
-        return 0
+        # Create the destination playlist instead of giving up: the desktop
+        # app reimport flow asks for a target name and the playlist may not
+        # exist yet on the account.
+        target_name = preferred[0]
+        log(f"Target playlist not found — creating '{target_name}'")
+        target = await asyncio.to_thread(
+            tidal.user.create_playlist,
+            target_name,
+            "Recovered tracks from 'songs not found' reimport",
+        )
 
     existing_tracks = await get_all_playlist_tracks(target)
     existing_ids = {t.id for t in existing_tracks}
@@ -151,6 +162,17 @@ async def _async_main(args: argparse.Namespace) -> int:
         log("Import completed.")
     else:
         log("Nothing to add.")
+
+    # SUMMARY contract (design D2 / REQ-004): one line on stderr consumed by
+    # the desktop app results screen.
+    emit_summary(
+        {
+            "total": len(track_ids),
+            "matched": len(recovered),
+            "not_found": unresolved + errors,
+        },
+        elapsed=time.monotonic() - start,
+    )
     return 0
 
 
