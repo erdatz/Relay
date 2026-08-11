@@ -24,8 +24,15 @@ log = logging.getLogger(__name__)
 
 async def tidal_favorites_to_playlist(
     tidal_session: tidalapi.Session, playlist_name: str
-) -> None:
-    """Copy every Tidal favorite into a shareable playlist (creates or updates it)."""
+) -> dict:
+    """Copy every Tidal favorite into a shareable playlist (creates or updates it).
+
+    Returns a ``{"total", "matched", "not_found"}`` stats dict so the
+    CLI can render the SUMMARY contract (REQ-004): ``total`` is the
+    number of favorites, ``matched`` the ones present in the playlist
+    after the run (newly added + already there), ``not_found`` the
+    favorites the destination refused.
+    """
     log.info("Loading your Tidal favorites...")
     all_favorites = await get_all_favorites(tidal_session.user.favorites, order="DATE")
     log.info("Found %d favorite tracks", len(all_favorites))
@@ -50,7 +57,11 @@ async def tidal_favorites_to_playlist(
 
     if not new_ids:
         log.info("No new tracks to add — playlist is already up to date.")
-        return
+        return {
+            "total": len(all_favorites),
+            "matched": len(existing_id_set),
+            "not_found": 0,
+        }
 
     log.info("Adding %d new tracks to '%s'", len(new_ids), playlist_name)
     await asyncio.to_thread(add_multiple_tracks_to_playlist, existing, new_ids)
@@ -60,9 +71,14 @@ async def tidal_favorites_to_playlist(
         len(existing_track_ids) + len(new_ids),
     )
     log.info("You can now share it with your friend from the Tidal app.")
+    return {
+        "total": len(all_favorites),
+        "matched": len(existing_id_set) + len(new_ids),
+        "not_found": 0,
+    }
 
 
 def tidal_favorites_to_playlist_wrapper(
     tidal_session: tidalapi.Session, playlist_name: str
-) -> None:
-    asyncio.run(tidal_favorites_to_playlist(tidal_session, playlist_name))
+) -> dict:
+    return asyncio.run(tidal_favorites_to_playlist(tidal_session, playlist_name))

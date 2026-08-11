@@ -90,6 +90,8 @@ const state = {
   selected: new Set(),
   stMode: "all",
   ytMode: "sync", // F2a: "sync" | "analyze" (preview sin tocar Tidal)
+  shareFavorites: false, // F2b: export single-account activo
+  lastJobKind: "sync", // F2b: "sync" | "favorites-export" para la pantalla 4
   reimportName: null, // F1a: playlist destino del reimport (null = sync normal)
   stUri: "",
   playlistName: "Mis favoritos",
@@ -665,6 +667,8 @@ function renderSelect() {
   const isTt = state.route === "tt";
   $("nameBlock").hidden = !isTt;
   $("realSpotifyBlock").hidden = !(REAL && state.route === "st");
+  // F2b: el export single-account vive en la ruta tt real (usa .session.yml).
+  $("shareFavoritesBlock").hidden = !(REAL && isTt);
   // El selector de playlists de Spotify (F1b) aparece solo en el modo
   // "Elegir playlists" de la ruta st; yt lo usa siempre.
   $("selectTools").hidden =
@@ -1300,6 +1304,11 @@ async function startSyncReal(route) {
   state.reimportName = null;
   // El analyze es one-shot: la próxima corrida vuelve a sync completo.
   if (state.ytMode === "analyze") state.ytMode = "sync";
+  // El export de favoritos es one-shot: la próxima corrida vuelve a la copia tt.
+  if (state.shareFavorites) state.lastJobKind = "favorites-export";
+  else if (state.ytMode === "analyze") state.lastJobKind = "analyze";
+  else state.lastJobKind = "sync";
+  state.shareFavorites = false;
 
   $("btnCancelSync").hidden = false;
   $("btnShowResults").hidden = true;
@@ -1332,21 +1341,29 @@ async function startSyncReal(route) {
     // F2a: analyze = preview (no crea playlist, escribe CSV/TXT).
     options = { mode: state.ytMode, playlists: [...state.selected] };
   } else {
-    // tt (D7): playlist de la cuenta origen + destino elegido.
-    // Favoritos como destino exige el sentinel (el servicio lo interpreta);
-    // playlist existente lleva su nombre exacto; "nueva" el nombre escrito.
-    let targetName;
-    if (state.ttTargetMode === "favorites") {
-      targetName = TT_SOURCE_FAVORITES;
-    } else if (state.ttTargetMode === "existing") {
-      targetName = state.ttTargetName;
+    if (state.shareFavorites) {
+      // F2b: export single-account — favoritos → playlist compartible.
+      options = {
+        mode: "favorites-export",
+        playlistName: ($("shareFavoritesName").value || "").trim() || "Mis favoritos",
+      };
     } else {
-      targetName = state.playlistName;
+      // tt (D7): playlist de la cuenta origen + destino elegido.
+      // Favoritos como destino exige el sentinel (el servicio lo interpreta);
+      // playlist existente lleva su nombre exacto; "nueva" el nombre escrito.
+      let targetName;
+      if (state.ttTargetMode === "favorites") {
+        targetName = TT_SOURCE_FAVORITES;
+      } else if (state.ttTargetMode === "existing") {
+        targetName = state.ttTargetName;
+      } else {
+        targetName = state.playlistName;
+      }
+      options = {
+        source: state.ttSource || TT_SOURCE_FAVORITES,
+        targetName,
+      };
     }
-    options = {
-      source: state.ttSource || TT_SOURCE_FAVORITES,
-      targetName,
-    };
   }
 
   const offLine = window.relay.onSyncLine((line) => {
@@ -1562,6 +1579,22 @@ stepNavs.forEach((li) => {
   });
 });
 
+/* F2b: export single-account — convierte los favoritos de Tidal en una
+   playlist compartible (--tidal-favorites-to-playlist, .session.yml). */
+$("btnShareFavorites").addEventListener("click", () => {
+  if (state.syncStarting) return;
+  const name = ($("shareFavoritesName").value || "").trim();
+  if (!name) {
+    $("shareFavoritesName").focus();
+    return;
+  }
+  state.shareFavorites = true;
+  state.syncDone = false;
+  state.played = false;
+  goTo(3);
+  startSync();
+});
+
 /* F2a: preview — analiza las playlists seleccionadas sin crear nada en
    Tidal (corre --ytmusic-analyze por playlist; escribe CSV/TXT). */
 $("btnAnalyze").addEventListener("click", () => {
@@ -1715,7 +1748,9 @@ function renderResultsDemo() {
 
 async function renderResultsReal() {
   const route = state.route;
-  const isTt = route === "tt";
+  // F2b: el export single-account (favoritos → playlist) renderiza como un
+  // flujo normal (encontradas/no encontradas), no como copia tt.
+  const isTt = route === "tt" && state.lastJobKind !== "favorites-export";
   const s = state.realStats;
   const missing = s.not_found;
   const elapsed = state.lastExit && typeof state.lastExit.elapsed === "number"

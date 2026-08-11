@@ -568,11 +568,22 @@ ipcMain.handle("sync:start", async (event, req) => {
       }
     }
   } else if (route === "tt") {
-    // REQ-106/D7: la ruta tt ejecuta la copia ENTRE DOS CUENTAS
-    // (--tidal-copy-playlist con .session_source.yml/.session_target.yml),
-    // no la exportación single-account de antes.
-    const source = options.source || TidalCopy.FAVORITES_SENTINEL;
-    jobs.push(TidalCopy.buildTidalCopyArgs({ source, targetName: options.targetName }));
+    if (options.mode === "favorites-export") {
+      // F2b: export single-account — favoritos → playlist compartible
+      // (--tidal-favorites-to-playlist usa .session.yml, una sola cuenta).
+      if (typeof options.playlistName !== "string" || !options.playlistName.trim()) {
+        return { ok: false, error: "Falta el nombre de la playlist" };
+      }
+      jobs.push([
+        "-m", "spotify_to_tidal",
+        "--tidal-favorites-to-playlist", options.playlistName.trim(),
+      ]);
+    } else {
+      // REQ-106/D7: la ruta tt ejecuta la copia ENTRE DOS CUENTAS
+      // (--tidal-copy-playlist con .session_source.yml/.session_target.yml).
+      const source = options.source || TidalCopy.FAVORITES_SENTINEL;
+      jobs.push(TidalCopy.buildTidalCopyArgs({ source, targetName: options.targetName }));
+    }
   } else {
     return { ok: false, error: "Ruta desconocida" };
   }
