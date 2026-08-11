@@ -27,7 +27,24 @@ const parseConfigYml = (() => {
       if (!line.trim() || line.trim().startsWith("#")) continue;
       const indent = line.length - line.trimStart().length;
       const [key, ...rest] = line.split(":");
-      const value = rest.join(":").trim();
+      let value = rest.join(":").trim();
+      // yaml.safe_load ignora comentarios inline FUERA de comillas; el # solo
+      // corta cuando no está dentro de quotes y va precedido de espacio (o es
+      // el primer carácter: "key: # nota" es un comentario -> valor vacío).
+      let inQuote = null;
+      let hashIdx = -1;
+      for (let i = 0; i < value.length; i++) {
+        const ch = value[i];
+        if (inQuote) {
+          if (ch === inQuote) inQuote = null;
+        } else if (ch === '"' || ch === "'") {
+          inQuote = ch;
+        } else if (ch === "#" && (i === 0 || value[i - 1] === " ")) {
+          hashIdx = i;
+          break;
+        }
+      }
+      if (hashIdx >= 0) value = value.slice(0, hashIdx).trim();
       if (indent === 0) {
         section = key.trim();
         out[section] = out[section] || {};
@@ -188,7 +205,13 @@ function runPython(args, { onLine, cwd = PROJECT_ROOT, timeoutMs = 0 } = {}) {
     child.stdout.on("data", pump);
     child.stderr.on("data", pump);
 
-    child.on("error", (err) => resolve({ ok: false, code: -1, error: err.message }));
+    child.on("error", (err) => {
+      // Spawn fallido (p.ej. python no encontrado): limpiar YA, sin depender
+      // del close posterior (Node emite close tras error, pero no apostamos).
+      if (activeChild === child) activeChild = null;
+      if (timer) clearTimeout(timer);
+      resolve({ ok: false, code: -1, error: err.message });
+    });
     child.on("close", (code) => {
       if (activeChild === child) activeChild = null;
       if (timer) clearTimeout(timer);
@@ -384,10 +407,11 @@ ipcMain.handle("list:tidal-playlists", async (_event, account) => {
    directorio .cache estaba muerto (F8) y desaparece. */
 function envSnapshot() {
   const configPath = path.join(PROJECT_ROOT, "config.yml");
+  let cfg = {};
   let spotifyOk = false;
   if (fs.existsSync(configPath)) {
     try {
-      const cfg = parseConfigYml(fs.readFileSync(configPath, "utf8"));
+      cfg = parseConfigYml(fs.readFileSync(configPath, "utf8"));
       const s = cfg.spotify || {};
       spotifyOk = Boolean(
         s.client_id && s.client_secret &&
@@ -395,9 +419,26 @@ function envSnapshot() {
       );
     } catch { spotifyOk = false; }
   }
-  const ytOk =
-    fs.existsSync(path.join(PROJECT_ROOT, ".ytmusic_headers.json")) ||
-    fs.existsSync(path.join(PROJECT_ROOT, "oauth.json"));
+  // G3/UI-4: "Conectado" debe reflejar el archivo que el sync realmente va
+  // a resolver (ytmusic.headers_file, default .ytmusic_headers.json) y, para
+  // oauth.json, que client_id/client_secret existan en config.yml.
+  const yt = cfg.ytmusic || {};
+  const rawHeaders = yt.headers_file;
+  const ytHeaders = typeof rawHeaders === "string" && rawHeaders.trim()
+    ? rawHeaders.trim()
+    : ".ytmusic_headers.json";
+  const cid = typeof yt.client_id === "string" ? yt.client_id.trim() : "";
+  const csec = typeof yt.client_secret === "string" ? yt.client_secret.trim() : "";
+  const ytCreds = Boolean(
+    cid && csec && cid !== "your_client_id" && csec !== "your_client_secret"
+  );
+  // El backend resuelve Path(headers_file) directo (acepta rutas absolutas)
+  // y detecta OAuth por el basename (auth.py: "oauth.json" in path.name).
+  const ytPath = path.isAbsolute(ytHeaders) ? ytHeaders : path.join(PROJECT_ROOT, ytHeaders);
+  const ytIsOAuth = path.basename(ytHeaders).includes("oauth.json");
+  let ytOk = false;
+  try { ytOk = fs.statSync(ytPath).isFile() && (!ytIsOAuth || ytCreds); }
+  catch { ytOk = false; }
 
   let dirEntries = [];
   try {
@@ -459,6 +500,28 @@ ipcMain.handle("auth:start", async (event, service, options) => {
   };
   if (!snippets[service]) return { ok: false, error: "Servicio desconocido" };
 
+  if (service === "ytmusic") {
+    // G2: validar credenciales ANTES de spawnear. Sin ellas el CLI haría
+    // input()/getpass() sobre un pipe abierto y colgaría 5 minutos.
+    let yt = {};
+    try {
+      const cfgPath = path.join(PROJECT_ROOT, "config.yml");
+      if (fs.existsSync(cfgPath)) {
+        yt = parseConfigYml(fs.readFileSync(cfgPath, "utf8")).ytmusic || {};
+      }
+    } catch { yt = {}; }
+    const cid = typeof yt.client_id === "string" ? yt.client_id.trim() : "";
+    const csec = typeof yt.client_secret === "string" ? yt.client_secret.trim() : "";
+    if (!cid || !csec || cid === "your_client_id" || csec === "your_client_secret") {
+      return {
+        ok: false,
+        error:
+          "Falta client_id/client_secret en config.yml (sección ytmusic). " +
+          "Añade ambos valores al bloque ytmusic y reintenta.",
+      };
+    }
+  }
+
   let lastLine = null;
   const result = await runPython(snippets[service], {
     timeoutMs: 5 * 60 * 1000,
@@ -507,7 +570,42 @@ ipcMain.handle("auth:logout", (event, service, options) => {
     const name = TidalCopy.sessionFileForAccount(account);
     files = [path.join(PROJECT_ROOT, name), path.join(sessionDir(), name)];
   } else if (service === "ytmusic") {
+    // G3 fix: logout también debe borrar el headers_file resuelto por
+    // config.yml (puede ser custom), no solo los dos nombres fijos.
+    const cfgPath = path.join(PROJECT_ROOT, "config.yml");
+    let ytHeaders = ".ytmusic_headers.json";
+    try {
+      if (fs.existsSync(cfgPath)) {
+        const cfg = parseConfigYml(fs.readFileSync(cfgPath, "utf8"));
+        const resolvedHeaders = cfg.ytmusic && cfg.ytmusic.headers_file;
+        if (typeof resolvedHeaders === "string" && resolvedHeaders.trim()) {
+          ytHeaders = resolvedHeaders.trim();
+        }
+      }
+    } catch { /* fallback a los nombres fijos */ }
     files = [".ytmusic_headers.json", "oauth.json"];
+    // Contencion: el headers_file custom debe ser relativo al proyecto, sin
+    // traversal, y nunca config.yml ni archivos de sesion (evita que un
+    // headers_file mal configurado haga que "Cerrar sesion" borre config.yml).
+    // Comparaciones case-insensitive + trailing-dot: en NTFS/APFS "CONFIG.YML"
+    // o "config.yml." resuelven al mismo archivo real que "config.yml".
+    const baseName = path.basename(ytHeaders).toLowerCase().replace(/[. ]+$/, "");
+    // Blindaje final por ruta real (realpath): neutraliza 'config.yml/.', 8.3
+    // short names (CONFIG~1.YML) y cualquier alias futuro del filesystem.
+    let resolvesToProtected = false;
+    try {
+      const resolvedCustom = fs.realpathSync(path.join(PROJECT_ROOT, ytHeaders)).toLowerCase();
+      const resolvedConfig = fs.realpathSync(cfgPath).toLowerCase();
+      resolvesToProtected = resolvedCustom === resolvedConfig;
+    } catch { /* archivo inexistente: no hay nada que borrar */ }
+    const isSafeCustomHeaders =
+      baseName !== ".ytmusic_headers.json" && baseName !== "oauth.json" &&
+      !path.isAbsolute(ytHeaders) &&
+      !ytHeaders.includes("..") &&
+      baseName !== "config.yml" &&
+      !/^\.session/i.test(baseName) &&
+      !resolvesToProtected;
+    if (isSafeCustomHeaders) files.push(ytHeaders);
   } else {
     return { ok: false, error: "Servicio desconocido" };
   }
@@ -516,7 +614,7 @@ ipcMain.handle("auth:logout", (event, service, options) => {
   for (const f of files) {
     const full = path.isAbsolute(f) ? f : path.join(PROJECT_ROOT, f);
     try {
-      if (fs.existsSync(full)) {
+      if (fs.existsSync(full) && fs.statSync(full).isFile()) {
         fs.unlinkSync(full);
         removed.push(f);
       }

@@ -64,3 +64,30 @@ def test_appconfig_set_ytmusic_merges():
     cfg.set_ytmusic(headers_file="new.json", client_id="new")
     assert cfg.ytmusic_headers_file() == "new.json"
     assert cfg.ytmusic_client_id() == "new"
+
+
+def test_ytmusic_accessors_default_when_block_absent():
+    """CFG-1/CFG-2: absent ytmusic block -> default headers file, None creds."""
+    for cfg in (AppConfig(), AppConfig({"spotify": {}})):
+        assert cfg.ytmusic_headers_file() == ".ytmusic_headers.json"
+        assert cfg.ytmusic_client_id() is None
+        assert cfg.ytmusic_client_secret() is None
+
+
+def test_set_ytmusic_merge_and_save_roundtrip(tmp_path):
+    """CFG-1: set_ytmusic + save_config + load_config preserves the three
+    written keys AND unrelated pre-existing keys (accepted comment loss)."""
+    p = tmp_path / "config.yml"
+    cfg = AppConfig({"spotify": {"client_id": "sp"}, "max_concurrency": 7})
+    cfg.set_ytmusic(
+        headers_file="oauth.json",
+        client_id="cid",
+        client_secret="csec",
+    )
+    save_config(cfg, p)
+    loaded = load_config(p)
+    assert loaded.ytmusic_headers_file() == "oauth.json"
+    assert loaded.ytmusic_client_id() == "cid"
+    assert loaded.ytmusic_client_secret() == "csec"
+    assert loaded.spotify == {"client_id": "sp"}
+    assert loaded.max_concurrency == 7

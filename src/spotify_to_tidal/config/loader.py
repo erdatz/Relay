@@ -9,6 +9,10 @@ from __future__ import annotations
 from pathlib import Path
 from typing import Any
 
+import os
+import stat
+import tempfile
+
 import yaml
 
 from .schema import SyncSettings
@@ -39,7 +43,9 @@ class AppConfig:
         return self.data.get("ytmusic", {}) or {}
 
     def ytmusic_headers_file(self, default: str = ".ytmusic_headers.json") -> str:
-        return self.ytmusic.get("headers_file") or default
+        raw = self.ytmusic.get("headers_file")
+        # YAML puede dar bools/números; solo un string no-vacío es usable.
+        return raw.strip() if isinstance(raw, str) and raw.strip() else default
 
     def ytmusic_user(self) -> str | None:
         return self.ytmusic.get("user")
@@ -90,16 +96,45 @@ def load_config(path: str | Path = DEFAULT_CONFIG_PATH) -> AppConfig:
             data = yaml.safe_load(f) or {}
         if not isinstance(data, dict):
             data = {}
-    except (OSError, yaml.YAMLError):
+    except (OSError, yaml.YAMLError, UnicodeDecodeError):
         data = {}
     return AppConfig(data)
 
 
 def save_config(config: AppConfig | dict[str, Any], path: str | Path = DEFAULT_CONFIG_PATH) -> None:
-    """Write ``config`` to disk as YAML."""
+    """Write ``config`` to disk as YAML (atomically: temp file + rename)."""
     if isinstance(config, AppConfig):
         data = config.to_dict()
     else:
         data = dict(config)
-    with open(path, "w", encoding="utf-8") as f:
-        yaml.safe_dump(data, f, default_flow_style=False, allow_unicode=True)
+    path = Path(path)
+    path.parent.mkdir(parents=True, exist_ok=True)
+    # Modo objetivo: el del archivo existente (p.ej. 0600 con credenciales) o
+    # 0600 si es nuevo (el write-back persiste client_id/client_secret). El
+    # tmp se crea con mkstemp (0600, nombre único: no hay ventana 0644 con
+    # secretos ni pisado entre procesos concurrentes) y se ajusta al modo
+    # objetivo antes de escribir el contenido.
+    old_mode = None
+    try:
+        old_mode = stat.S_IMODE(path.stat().st_mode)
+    except OSError:
+        old_mode = None
+    target_mode = old_mode if old_mode is not None else 0o600
+    fd, tmp = tempfile.mkstemp(dir=path.parent, prefix=path.name + ".", suffix=".tmp")
+    try:
+        with os.fdopen(fd, "w", encoding="utf-8") as f:
+            os.chmod(tmp, target_mode)
+            yaml.safe_dump(data, f, default_flow_style=False, allow_unicode=True)
+        os.replace(tmp, path)
+        if old_mode is not None:
+            try:
+                os.chmod(path, old_mode)
+            except OSError:
+                pass
+    except BaseException:
+        # Limpiar el tmp incluso ante KeyboardInterrupt/SystemExit, luego re-lanzar.
+        try:
+            os.unlink(tmp)
+        except OSError:
+            pass
+        raise

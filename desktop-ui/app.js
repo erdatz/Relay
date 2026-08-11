@@ -1308,6 +1308,7 @@ async function startSyncReal(route) {
   // los setean y esta función los consume para armar options).
   const reimportName = state.reimportName;
   const analyzeMode = state.ytMode === "analyze";
+  const ytMode = state.ytMode; // G1: capturar el modo YT (string) antes del reset
   const shareFavorites = state.shareFavorites;
   state.reimportName = null;
   if (analyzeMode) state.ytMode = "sync";
@@ -1350,7 +1351,7 @@ async function startSyncReal(route) {
     // F2c: targetName opcional → --ytmusic-target-name en el CLI.
     const targetName = ($("ytTargetName").value || "").trim();
     options = {
-      mode: state.ytMode,
+      mode: ytMode,
       playlists: [...state.selected],
       ...(targetName ? { targetName } : {}),
     };

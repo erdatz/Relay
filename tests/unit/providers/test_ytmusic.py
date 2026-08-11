@@ -102,3 +102,58 @@ def test_open_ytmusic_session_success(mocker):
     yt = open_ytmusic_session("mock_headers.json", user="12345")
     mock_ytm.assert_called_once_with("mock_headers.json", user="12345")
     assert yt is mock_ytm.return_value
+
+
+# --- OAuth path (CFG-1/CFG-2) -------------------------------------------------
+def test_open_ytmusic_session_oauth_missing_creds_raises(mocker):
+    """oauth.json without client_id/client_secret -> RuntimeError with the
+    actionable message (auth.py wraps the inner ValueError; AC deviation
+    flagged in design/tasks notes)."""
+    mocker.patch(
+        "spotify_to_tidal.providers.ytmusic.auth.Path.exists", return_value=True
+    )
+    with pytest.raises(RuntimeError) as exc_info:
+        open_ytmusic_session("oauth.json")
+    message = str(exc_info.value)
+    assert "client_id" in message
+    assert "client_secret" in message
+    assert "config.yml" in message
+
+
+def test_open_ytmusic_session_oauth_with_creds_builds_credentials(mocker):
+    """oauth.json + creds -> OAuthCredentials built with them and passed to
+    YTMusic (user stays None)."""
+    mocker.patch(
+        "spotify_to_tidal.providers.ytmusic.auth.Path.exists", return_value=True
+    )
+    mocker.patch("spotify_to_tidal.providers.ytmusic.auth.YTMusic")
+    creds_mock = mocker.patch("ytmusicapi.OAuthCredentials")
+
+    open_ytmusic_session(
+        "oauth.json", client_id="cid", client_secret="csec"
+    )
+
+    creds_mock.assert_called_once_with("cid", "csec")
+    from spotify_to_tidal.providers.ytmusic.auth import YTMusic as YTMusicReal
+
+    YTMusicReal.assert_called_once_with(
+        "oauth.json", user=None, oauth_credentials=creds_mock.return_value
+    )
+
+
+def test_open_ytmusic_session_oauth_skips_header_cleanup(mocker):
+    """The browser-header auto-cleanup must NOT run for oauth.json files."""
+    mocker.patch(
+        "spotify_to_tidal.providers.ytmusic.auth.Path.exists", return_value=True
+    )
+    clean_mock = mocker.patch(
+        "spotify_to_tidal.providers.ytmusic.auth.clean_ytmusic_headers_file"
+    )
+    mocker.patch("spotify_to_tidal.providers.ytmusic.auth.YTMusic")
+    mocker.patch("ytmusicapi.OAuthCredentials")
+
+    open_ytmusic_session(
+        "oauth.json", client_id="cid", client_secret="csec"
+    )
+
+    clean_mock.assert_not_called()

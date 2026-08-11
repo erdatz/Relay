@@ -145,7 +145,7 @@ def test_sync_job_with_target_name_passes_it_through(mocker, capsys):
 
 # --- analyze path ------------------------------------------------------------
 def test_analyze_job_emits_single_summary(mocker, capsys):
-    """--ytmusic-analyze (dry-run) emits the same one-line contract."""
+    """--ytmusic-analyze (dry-run) emits the same one-line contract (T1 pin)."""
     analyze_mock = mocker.patch(
         "spotify_to_tidal.cli.commands.ytmusic_sync.analyze_ytmusic_against_tidal",
         return_value=(
@@ -156,9 +156,14 @@ def test_analyze_job_emits_single_summary(mocker, capsys):
     )
     _patch_env(mocker)
 
+    # G1/CLI-1: analyze nunca debe tocar el wrapper de sync (contrato pinned).
+    sync_mock = mocker.patch(
+        "spotify_to_tidal.cli.commands.ytmusic_sync.sync_ytmusic_to_tidal_wrapper"
+    )
     run_analyze_or_sync(_make_ctx(analyze="PL456"))
 
     assert analyze_mock.call_args.args[2] == "PL456"
+    sync_mock.assert_not_called()   # G1/CLI-1: analyze nunca toca Tidal
     summaries = _summary_lines(capsys)
     assert len(summaries) == 1
     assert summaries[0]["matched"] == 210
