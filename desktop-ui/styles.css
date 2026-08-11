@@ -1200,6 +1200,40 @@ body.is-real .desktop {
   color: var(--text-faint);
 }
 
+/* Reintentar canciones no encontradas (F1a) */
+.reimport {
+  margin-top: 20px;
+  padding-top: 16px;
+  border-top: 1px solid var(--border);
+}
+
+.reimport__row {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  margin-top: 12px;
+}
+
+.reimport__row .input--sm {
+  flex: 1;
+  max-width: 320px;
+  background: var(--surface);
+  border: 1px solid var(--border-strong);
+  border-radius: var(--r);
+  color: var(--text);
+  font-family: var(--font-display);
+  font-size: 13px;
+  padding: 8px 12px;
+}
+
+.reimport__row .input--sm::placeholder { color: var(--text-faint); }
+
+.reimport__row .input--sm:focus {
+  outline: none;
+  border-color: var(--accent);
+  box-shadow: 0 0 0 3px var(--accent-dim);
+}
+
 /* ---------- Pie de navegacion ---------- */
 .dock {
   flex: none;

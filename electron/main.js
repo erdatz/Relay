@@ -519,7 +519,24 @@ ipcMain.handle("sync:start", async (event, req) => {
 
   const jobs = [];
   if (route === "st") {
-    if (options.mode === "uri") {
+    if (options.mode === "reimport") {
+      // F1a: reimport de "songs not found" — re-ejecuta las búsquedas
+      // sobre el archivo de no encontradas más reciente y agrega los
+      // matches de alta confianza a una playlist destino (creada si no
+      // existe). Mismo contrato de líneas/SUMMARY que una sync normal.
+      const notFoundFile = latestNotFoundFile(PROJECT_ROOT);
+      if (!notFoundFile) {
+        return { ok: false, error: "No hay archivo de canciones no encontradas" };
+      }
+      const args = [
+        "-m", "spotify_to_tidal.scripts.reimport_not_found",
+        "--input", notFoundFile,
+      ];
+      if (typeof options.playlistName === "string" && options.playlistName.trim()) {
+        args.push("--playlist", options.playlistName.trim());
+      }
+      jobs.push(args);
+    } else if (options.mode === "uri") {
       if (typeof options.uri !== "string" || !options.uri) return { ok: false, error: "Falta la URI a sincronizar" };
       jobs.push(["-m", "spotify_to_tidal", "--uri", options.uri]);
     } else if (SYNC_FLAGS[options.mode]) {

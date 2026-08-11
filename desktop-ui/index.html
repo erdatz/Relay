@@ -465,6 +465,18 @@
         </div>
         <ul class="missing__list" id="missingList"></ul>
         <p class="missing__hint">La lista queda guardada en un archivo en tu equipo, por si quieres reintentar estas canciones más tarde.</p>
+        <div class="reimport" id="reimportBlock" hidden>
+          <div class="missing__head">
+            <div>
+              <h2>Reintentar canciones no encontradas</h2>
+              <p class="missing__count">Busca de nuevo estas canciones en Tidal y las agrega a una playlist.</p>
+            </div>
+          </div>
+          <div class="reimport__row">
+            <input type="text" id="reimportName" class="input input--sm" placeholder="Nombre de la playlist destino" value="Canciones recuperadas" aria-label="Nombre de la playlist destino">
+            <button class="btn btn--primary btn--sm" id="btnReimport" type="button">Reintentar</button>
+          </div>
+        </div>
       </div>
     </section>
 

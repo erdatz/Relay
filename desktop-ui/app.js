@@ -89,6 +89,7 @@ const state = {
   connected: { spotify: false, ytmusic: false, tidal: false, tidalSource: false, tidalTarget: false },
   selected: new Set(),
   stMode: "all",
+  reimportName: null, // F1a: playlist destino del reimport (null = sync normal)
   stUri: "",
   playlistName: "Mis favoritos",
   ttSource: TT_SOURCE_FAVORITES, // playlist de la cuenta origen (D7)
@@ -1191,6 +1192,8 @@ async function startSyncReal(route) {
   }
   state.realStats = SummaryParser.createStats();
   state.cancelRequested = false;
+  // El reimport es one-shot: la próxima sync vuelve al modo normal.
+  state.reimportName = null;
 
   $("btnCancelSync").hidden = false;
   $("btnShowResults").hidden = true;
@@ -1209,9 +1212,11 @@ async function startSyncReal(route) {
 
   let options = {};
   if (route === "st") {
-    options = state.stMode === "uri"
-      ? { mode: "uri", uri: state.stUri.trim() }
-      : { mode: state.stMode };
+    options = state.reimportName
+      ? { mode: "reimport", playlistName: state.reimportName }
+      : state.stMode === "uri"
+        ? { mode: "uri", uri: state.stUri.trim() }
+        : { mode: state.stMode };
   } else if (route === "yt") {
     options = { playlists: [...state.selected] };
   } else {
@@ -1663,6 +1668,14 @@ async function renderResultsReal() {
   $("btnExportCsv").hidden = false;
   $("btnExportTxt").hidden = true;
 
+  // F1a: el reimport solo aplica a la ruta st (los IDs de "songs not
+  // found" de Spotify son los que el script sabe reintentar) y solo
+  // tiene sentido cuando quedaron canciones sin encontrar.
+  const reimportBlock = $("reimportBlock");
+  if (reimportBlock) {
+    reimportBlock.hidden = !(missing > 0);
+  }
+
   // Los archivos arrancan con cabeceras ("=====", "Playlist: X"): no
   // son pistas y no deben renderizarse como ítems.
   const trackLines = res.lines.filter(
@@ -1717,6 +1730,18 @@ function renderTtFailedList(s) {
     list.appendChild(li);
   });
 }
+
+/* F1a: reintentar canciones no encontradas (ruta st). Arranca la sync
+   en modo reimport con la playlist destino elegida y navega al paso 3. */
+$("btnReimport").addEventListener("click", () => {
+  if (state.syncStarting) return;
+  const name = ($("reimportName").value || "").trim() || "Canciones recuperadas";
+  state.reimportName = name;
+  state.syncDone = false;
+  state.played = false;
+  goTo(3);
+  startSync();
+});
 
 $("btnExportCsv").addEventListener("click", () => {
   if (REAL) {
