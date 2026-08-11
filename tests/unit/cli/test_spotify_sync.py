@@ -27,6 +27,7 @@ def _make_ctx(
     sync_playlists=None,
     sync_favorites_default=False,
     spotify_section=True,
+    spotify_playlists=None,
 ):
     config = SimpleNamespace(
         spotify={"client_id": "x", "client_secret": "y"} if spotify_section else None,
@@ -34,7 +35,11 @@ def _make_ctx(
         sync_favorites_default=sync_favorites_default,
     )
     return SimpleNamespace(
-        args=SimpleNamespace(uri=uri, sync_favorites=sync_favorites),
+        args=SimpleNamespace(
+            uri=uri,
+            sync_favorites=sync_favorites,
+            spotify_playlists=spotify_playlists,
+        ),
         config=config,
     )
 
@@ -227,3 +232,29 @@ def test_run_spotify_sync_emits_summary_error_on_sysexit(mocker, capsys):
     err = capsys.readouterr().err
     assert "SUMMARY" in err
     assert '"status": "error"' in err
+# --- --spotify-playlists mode (F1b) ------------------------------------------
+def test_spotify_playlists_mode_syncs_each_id(mocker, capsys):
+    """--spotify-playlists resolves each id and syncs the pairs, no favorites."""
+    spotify_session, mocks = _patch_env(
+        mocker,
+        playlists_wrapper_stats={"total": 20, "matched": 18, "not_found": 2},
+    )
+    spotify_session.playlist.side_effect = [
+        {"name": "PL A", "id": "id-a"},
+        {"name": "PL B", "id": "id-b"},
+    ]
+
+    run_spotify_sync(
+        _make_ctx(spotify_playlists=["id-a", "id-b"])
+    )
+
+    assert spotify_session.playlist.call_args_list == [
+        mocker.call(playlist_id="id-a"),
+        mocker.call(playlist_id="id-b"),
+    ]
+    mocks["favorites"].assert_not_called()
+    summaries = _summary_lines(capsys)
+    assert len(summaries) == 1
+    assert summaries[0]["matched"] == 18
+    assert summaries[0]["total"] == 20
+    assert summaries[0]["not_found"] == 2

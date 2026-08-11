@@ -43,6 +43,20 @@ def _build_parser() -> argparse.ArgumentParser:
         help="synchronize the favorites",
     )
     parser.add_argument(
+        "--spotify-list",
+        action="store_true",
+        help="list the current user's Spotify playlists (one per line) and exit",
+    )
+    parser.add_argument(
+        "--spotify-playlists",
+        nargs="+",
+        metavar="PLAYLIST_ID",
+        help=(
+            "synchronize specific Spotify playlists by id (each maps to the "
+            "Tidal playlist of the same name; created when missing)"
+        ),
+    )
+    parser.add_argument(
         "--tidal-favorites-to-playlist",
         metavar="PLAYLIST_NAME",
         help=(
@@ -223,6 +237,13 @@ def main() -> None:
         from .commands.tidal_copy import run_tidal_copy
 
         run_tidal_copy(ctx)
+        return
+
+    # --- Spotify: list playlists (st route source picker) --------------------
+    if args.spotify_list:
+        from .commands.spotify_list import run_list
+
+        run_list(ctx)
         return
 
     # --- Default: Spotify → Tidal -------------------------------------------

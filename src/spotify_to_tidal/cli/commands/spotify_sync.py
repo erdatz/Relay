@@ -50,7 +50,25 @@ def _run_spotify_sync(ctx) -> None:
     default_favorites = args.sync_favorites is None and config.sync_favorites_default
     sync_favorites = False
 
-    if args.uri:
+    if args.spotify_playlists:
+        # F1b: playlist ids específicos — cada uno mapea a la playlist
+        # Tidal del mismo nombre (se crea si falta), como el modo URI.
+        tidal_playlists = get_tidal_playlists_by_name(tidal_session)
+        pairs = []
+        for playlist_id in args.spotify_playlists:
+            spotify_playlist = spotify_session.playlist(playlist_id=playlist_id)
+            pairs.append(
+                _svc.pick_tidal_playlist_for_spotify_playlist(
+                    spotify_playlist, tidal_playlists
+                )
+            )
+        _add_stats(
+            stats,
+            _svc.sync_playlists_wrapper(spotify_session, tidal_session, pairs, config),
+        )
+        sync_favorites = args.sync_favorites is True
+
+    elif args.uri:
         # explicit playlist URI overrides everything else
         spotify_playlist = spotify_session.playlist(args.uri)
         tidal_playlists = get_tidal_playlists_by_name(tidal_session)
