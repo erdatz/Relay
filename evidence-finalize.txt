@@ -1,9 +1,0 @@
-Final verification evidence (staged projection review-e1b379b23701b9e2, unit 1: backend tt + st/yt progress + .atl chore):
-- Full suite: pytest -q -> 274 passed in 27.33s
-- Unit-scoped: pytest tests/unit/cli/test_formatters.py tests/unit/cli/test_tidal_copy.py tests/unit/cli/test_tidal_list.py tests/unit/cli/test_ytmusic_sync.py tests/unit/providers/test_tidal_patches.py tests/unit/services/test_spotify_sync_service.py tests/unit/services/test_tidal_copy_service.py -> 75 passed
-- Regression added in-transaction: test_run_list_guards_none_num_tracks (5 passed in test_tidal_list.py)
-- WARNING fixed: tidal_list num_tracks None guard (max(pl.num_tracks or 0, 0))
-- SUGGESTION accepted as debt: PROGRESS emitter duplicated across 3 modules
-- Callers of add_multiple_tracks_to_playlist verified compatible with 4-tuple return
-- resolve_session_path consistent between tidal_list fail-fast check and open_tidal_session
-- SUMMARY new fields default to 0/None (backward compatible)
