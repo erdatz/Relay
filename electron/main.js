@@ -302,6 +302,42 @@ async function runTidalListAccount(account) {
   }
 }
 
+/* ---------- IPC: listado real de playlists de Spotify ----------
+   (ruta st, F1b): el CLI imprime una playlist por línea en el mismo
+   formato PLAYLIST_RE; sin estrella (los favoritos no son una playlist
+   de Spotify, se sincronizan aparte con --sync-favorites). */
+ipcMain.handle("list:spotify", async () => {
+  if (activeChild) return { ok: false, error: "Ya hay un proceso en curso" };
+  const lines = [];
+  const result = await runPython(["-m", "spotify_to_tidal", "--spotify-list"], {
+    timeoutMs: 3 * 60 * 1000,
+    onLine: (line) => lines.push(line),
+  });
+  if (!result.ok) {
+    const detail = lines.find((l) => l.trim() && !PLAYLIST_RE.test(l)) || result.error;
+    return {
+      ok: false,
+      error: detail ? `Código ${result.code}: ${detail}` : `Código ${result.code}`,
+    };
+  }
+
+  const items = [];
+  for (const line of lines) {
+    const m = line.match(PLAYLIST_RE);
+    if (m) {
+      items.push({
+        id: m[2],
+        count: parseInt(m[3], 10),
+        name: m[4].trim(),
+      });
+    }
+  }
+  return { ok: true, items };
+});
+
+/* ---------- IPC: listado real de playlists de una cuenta Tidal ----------
+   (ruta tt): el CLI imprime favoritos primero y luego cada playlist en el
+   mismo formato PLAYLIST_RE; la línea de favoritos se marca con ★. */
 ipcMain.handle("list:tidal-playlists", async (_event, account) => {
   if (account !== "source" && account !== "target") {
     return { ok: false, error: "Cuenta inválida" };

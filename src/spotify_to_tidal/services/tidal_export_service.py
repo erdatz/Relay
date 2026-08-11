@@ -29,9 +29,11 @@ async def tidal_favorites_to_playlist(
 
     Returns a ``{"total", "matched", "not_found"}`` stats dict so the
     CLI can render the SUMMARY contract (REQ-004): ``total`` is the
-    number of favorites, ``matched`` the ones present in the playlist
-    after the run (newly added + already there), ``not_found`` the
-    favorites the destination refused.
+    number of favorites and ``matched`` the ones present in the playlist
+    after the run (newly added + already there). ``not_found`` is
+    structurally always 0: ``add_multiple_tracks_to_playlist`` is
+    all-or-nothing per call and raises on failure, so a partial export
+    surfaces as a SUMMARY error instead of a per-track count.
     """
     log.info("Loading your Tidal favorites...")
     all_favorites = await get_all_favorites(tidal_session.user.favorites, order="DATE")

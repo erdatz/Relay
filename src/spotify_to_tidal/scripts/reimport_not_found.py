@@ -18,6 +18,7 @@ from __future__ import annotations
 
 import argparse
 import asyncio
+import sys
 import time
 from pathlib import Path
 
@@ -76,6 +77,11 @@ async def _async_main(args: argparse.Namespace) -> int:
     config = load_config(args.config)
     if not config.spotify:
         log("ERROR: config.yml has no 'spotify' section.")
+        emit_summary(
+            {"total": 0, "matched": 0, "not_found": 0},
+            0.0,
+            status="error",
+        )
         return 1
 
     log("Opening Spotify session")
@@ -87,6 +93,11 @@ async def _async_main(args: argparse.Namespace) -> int:
     not_found_path = Path(args.input)
     if not not_found_path.exists():
         log(f"ERROR: input file not found: {not_found_path}")
+        emit_summary(
+            {"total": 0, "matched": 0, "not_found": 0},
+            0.0,
+            status="error",
+        )
         return 1
 
     track_ids = _load_track_ids(not_found_path)
@@ -196,7 +207,20 @@ def main() -> None:
         ),
     )
     args = parser.parse_args()
-    raise SystemExit(asyncio.run(_async_main(args)))
+    try:
+        code = asyncio.run(_async_main(args))
+    except Exception as e:  # noqa: BLE001
+        # Un fallo inesperado (p.ej. sesión inválida al crear la playlist
+        # destino) también debe emitir el contrato SUMMARY para que la
+        # app de escritorio no quede esperando en vano.
+        print(f"Reimport failed: {e}", file=sys.stderr)
+        emit_summary(
+            {"total": 0, "matched": 0, "not_found": 0},
+            0.0,
+            status="error",
+        )
+        raise SystemExit(1)
+    raise SystemExit(code)
 
 
 if __name__ == "__main__":

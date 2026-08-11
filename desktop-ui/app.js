@@ -1303,15 +1303,20 @@ async function startSyncReal(route) {
   }
   state.realStats = SummaryParser.createStats();
   state.cancelRequested = false;
-  // El reimport es one-shot: la próxima sync vuelve al modo normal.
+
+  // Modos one-shot: capturarlos ANTES de resetear el estado (los botones
+  // los setean y esta función los consume para armar options).
+  const reimportName = state.reimportName;
+  const analyzeMode = state.ytMode === "analyze";
+  const shareFavorites = state.shareFavorites;
   state.reimportName = null;
-  // El analyze es one-shot: la próxima corrida vuelve a sync completo.
-  if (state.ytMode === "analyze") state.ytMode = "sync";
-  // El export de favoritos es one-shot: la próxima corrida vuelve a la copia tt.
-  if (state.shareFavorites) state.lastJobKind = "favorites-export";
-  else if (state.ytMode === "analyze") state.lastJobKind = "analyze";
-  else state.lastJobKind = "sync";
+  if (analyzeMode) state.ytMode = "sync";
   state.shareFavorites = false;
+  state.lastJobKind = shareFavorites
+    ? "favorites-export"
+    : analyzeMode
+      ? "analyze"
+      : "sync";
 
   $("btnCancelSync").hidden = false;
   $("btnShowResults").hidden = true;
@@ -1325,7 +1330,7 @@ async function startSyncReal(route) {
   $("statRate").textContent = "—";
   $("syncLog").innerHTML = "";
   setLogExpanded(false);
-  const analyzing = state.ytMode === "analyze" && route === "yt";
+  const analyzing = analyzeMode && route === "yt";
   $("syncTitle").textContent = analyzing ? "Analizando" : "Sincronizando";
   $("syncSub").textContent = analyzing
     ? "Buscando coincidencias en Tidal — no se modifica tu biblioteca"
@@ -1333,8 +1338,8 @@ async function startSyncReal(route) {
 
   let options = {};
   if (route === "st") {
-    options = state.reimportName
-      ? { mode: "reimport", playlistName: state.reimportName }
+    options = reimportName
+      ? { mode: "reimport", playlistName: reimportName }
       : state.stMode === "uri"
         ? { mode: "uri", uri: state.stUri.trim() }
         : state.stMode === "playlists"
@@ -1350,7 +1355,7 @@ async function startSyncReal(route) {
       ...(targetName ? { targetName } : {}),
     };
   } else {
-    if (state.shareFavorites) {
+    if (shareFavorites) {
       // F2b: export single-account — favoritos → playlist compartible.
       options = {
         mode: "favorites-export",
@@ -1836,11 +1841,12 @@ async function renderResultsReal() {
   $("btnExportTxt").hidden = true;
 
   // F1a: el reimport solo aplica a la ruta st (los IDs de "songs not
-  // found" de Spotify son los que el script sabe reintentar) y solo
-  // tiene sentido cuando quedaron canciones sin encontrar.
+  // found" de Spotify son los que el script sabe reintentar: el archivo
+  // de yt/tt lleva IDs de YT Music/Tidal que el script no procesa), y
+  // solo tiene sentido cuando quedaron canciones sin encontrar.
   const reimportBlock = $("reimportBlock");
   if (reimportBlock) {
-    reimportBlock.hidden = !(missing > 0);
+    reimportBlock.hidden = !(route === "st" && missing > 0);
   }
 
   // Los archivos arrancan con cabeceras ("=====", "Playlist: X"): no
