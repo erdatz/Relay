@@ -274,6 +274,13 @@
         <p class="field-hint" id="nameHint">Se copiarán 342 favoritos. La playlist se crea o actualiza en cada sincronización.</p>
       </div>
 
+      <!-- F2c: nombre opcional de la playlist destino en Tidal (ruta yt) -->
+      <div class="name-block" id="ytNameBlock" hidden>
+        <label class="field-label" for="ytTargetName">Nombre en Tidal (opcional)</label>
+        <input class="field-input" id="ytTargetName" type="text" maxlength="60" spellcheck="false" placeholder="Se usa el mismo nombre de la playlist">
+        <p class="field-hint">Si lo dejas vacío, la playlist se crea con el nombre original.</p>
+      </div>
+
       <!-- F2b: export single-account — favoritos → playlist compartible -->
       <div class="share-favorites" id="shareFavoritesBlock" hidden>
         <div class="missing__head">

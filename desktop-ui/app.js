@@ -92,6 +92,7 @@ const state = {
   ytMode: "sync", // F2a: "sync" | "analyze" (preview sin tocar Tidal)
   shareFavorites: false, // F2b: export single-account activo
   lastJobKind: "sync", // F2b: "sync" | "favorites-export" para la pantalla 4
+  ytTargetName: "", // F2c: nombre opcional de la playlist destino en Tidal
   reimportName: null, // F1a: playlist destino del reimport (null = sync normal)
   stUri: "",
   playlistName: "Mis favoritos",
@@ -669,6 +670,8 @@ function renderSelect() {
   $("realSpotifyBlock").hidden = !(REAL && state.route === "st");
   // F2b: el export single-account vive en la ruta tt real (usa .session.yml).
   $("shareFavoritesBlock").hidden = !(REAL && isTt);
+  // F2c: el nombre opcional de destino vive en la ruta yt real.
+  $("ytNameBlock").hidden = !(REAL && state.route === "yt");
   // El selector de playlists de Spotify (F1b) aparece solo en el modo
   // "Elegir playlists" de la ruta st; yt lo usa siempre.
   $("selectTools").hidden =
@@ -1339,7 +1342,13 @@ async function startSyncReal(route) {
           : { mode: state.stMode };
   } else if (route === "yt") {
     // F2a: analyze = preview (no crea playlist, escribe CSV/TXT).
-    options = { mode: state.ytMode, playlists: [...state.selected] };
+    // F2c: targetName opcional → --ytmusic-target-name en el CLI.
+    const targetName = ($("ytTargetName").value || "").trim();
+    options = {
+      mode: state.ytMode,
+      playlists: [...state.selected],
+      ...(targetName ? { targetName } : {}),
+    };
   } else {
     if (state.shareFavorites) {
       // F2b: export single-account — favoritos → playlist compartible.

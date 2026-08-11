@@ -558,13 +558,18 @@ ipcMain.handle("sync:start", async (event, req) => {
     }
     // F2a: modo "analyze" corre --ytmusic-analyze (preview sin tocar la
     // librería Tidal, escribe CSV/TXT); el default es el sync completo.
+    // F2c: targetName opcional → --ytmusic-target-name en cada job.
     const flag = options.mode === "analyze" ? "--ytmusic-analyze" : "--ytmusic-sync";
+    const targetArgs =
+      typeof options.targetName === "string" && options.targetName.trim()
+        ? ["--ytmusic-target-name", options.targetName.trim()]
+        : [];
     for (const id of options.playlists || []) {
       if (typeof id !== "string" || !id) continue;
       if (id === "LM" && options.mode !== "analyze") {
-        jobs.push(["-m", "spotify_to_tidal", "--ytmusic-liked"]);
+        jobs.push(["-m", "spotify_to_tidal", "--ytmusic-liked", ...targetArgs]);
       } else {
-        jobs.push(["-m", "spotify_to_tidal", flag, id]);
+        jobs.push(["-m", "spotify_to_tidal", flag, id, ...targetArgs]);
       }
     }
   } else if (route === "tt") {
