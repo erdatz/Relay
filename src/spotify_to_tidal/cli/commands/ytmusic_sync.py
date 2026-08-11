@@ -8,6 +8,7 @@ import time
 
 from ...providers.tidal import open_tidal_session
 from ...providers.ytmusic import LIKED_SONGS_ID, open_ytmusic_session
+from ...infrastructure.adaptive_request_governor import AdaptiveRequestGovernor
 from ...services.ytmusic_sync_service import (
     analyze_ytmusic_against_tidal,
     sync_ytmusic_to_tidal_wrapper,
@@ -67,36 +68,60 @@ def _run_ytmusic_sync(ctx) -> None:
     except Exception as e:  # noqa: BLE001
         sys.exit(str(e))
 
-    print("Opening Tidal session")
-    tidal = open_tidal_session()
-    if not tidal.check_login():
-        sys.exit("Could not connect to Tidal")
+    request_governor = AdaptiveRequestGovernor(
+        max_concurrency=ctx.config.ytmusic_tidal_max_concurrency,
+        rate_limit=ctx.config.ytmusic_tidal_rate_limit,
+    )
+    print(
+        "Tidal request guard: "
+        f"{ctx.config.ytmusic_tidal_max_concurrency} concurrent, "
+        f"{ctx.config.ytmusic_tidal_rate_limit:g} req/s"
+    )
 
-    # Dry-run forces analyze-only and skips exports
-    if args.ytmusic_dry and not args.ytmusic_sync:
-        output_dir = ""
+    try:
+        print("Opening Tidal session")
+        tidal = open_tidal_session(request_governor=request_governor)
+        if not request_governor.call(tidal.check_login):
+            sys.exit("Could not connect to Tidal")
 
-    if args.ytmusic_analyze or (args.ytmusic_dry and not args.ytmusic_sync):
-        _, _, stats = analyze_ytmusic_against_tidal(
-            yt, tidal, playlist_id, output_dir=output_dir,
-            progress_callback=_emit_progress,
+        # Dry-run forces analyze-only and skips exports
+        if args.ytmusic_dry and not args.ytmusic_sync:
+            output_dir = ""
+
+        if args.ytmusic_analyze or (args.ytmusic_dry and not args.ytmusic_sync):
+            _, _, stats = analyze_ytmusic_against_tidal(
+                yt, tidal, playlist_id, output_dir=output_dir,
+                progress_callback=_emit_progress,
+                request_governor=request_governor,
+            )
+            print("\n" + format_analyze_stats(stats))
+        else:
+            # Full sync (analyze + create + add)
+            _, _, stats, target = sync_ytmusic_to_tidal_wrapper(
+                yt,
+                tidal,
+                playlist_id,
+                target_playlist_name=target_name,
+                output_dir=output_dir,
+                progress_callback=_emit_progress,
+                request_governor=request_governor,
+            )
+            print("\n" + format_sync_stats(target.name, stats))
+            if output_dir:
+                print(f"Exports written to: {output_dir}")
+    finally:
+        guard_stats = request_governor.snapshot()
+        print(
+            "Tidal request summary: "
+            f"{guard_stats['requests']} requests, "
+            f"{guard_stats['rate_limited']} rate limits, "
+            f"final {guard_stats['current_rate']:g} req/s"
         )
-        print("\n" + format_analyze_stats(stats))
-    else:
-        # Full sync (analyze + create + add)
-        _, _, stats, target = sync_ytmusic_to_tidal_wrapper(
-            yt,
-            tidal,
-            playlist_id,
-            target_playlist_name=target_name,
-            output_dir=output_dir,
-            progress_callback=_emit_progress,
-        )
-        print("\n" + format_sync_stats(target.name, stats))
-        if output_dir:
-            print(f"Exports written to: {output_dir}")
-
-    emit_summary(stats, max(time.monotonic() - start, 1e-9))
+    emit_summary(
+        stats,
+        max(time.monotonic() - start, 1e-9),
+        status="error" if stats.get("tidal_unavailable") else "ok",
+    )
 
 
 def run_analyze_or_sync(ctx) -> None:

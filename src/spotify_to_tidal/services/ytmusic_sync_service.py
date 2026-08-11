@@ -30,7 +30,9 @@ from pathlib import Path
 import time
 from typing import Callable
 
+import requests
 import tidalapi
+from tidalapi.exceptions import TooManyRequests
 
 from ..domain.exports import write_match_csv, write_not_found_txt
 from ..domain.matching.junk_filter import JUNK_PATTERNS, is_junk_title
@@ -40,6 +42,7 @@ from ..infrastructure.cache import (
     TrackMatchCache,
     get_default_caches,
 )
+from ..infrastructure.adaptive_request_governor import AdaptiveRequestGovernor
 from ..providers.tidal import add_multiple_tracks_to_playlist
 from ..providers.ytmusic import (
     LIKED_SONGS_ID,
@@ -109,6 +112,7 @@ def _process_one_track(
     stats: SearchStats | None = None,
     track_cache: TrackMatchCache | None = None,
     failure_cache: MatchFailureDatabase | None = None,
+    request_governor: AdaptiveRequestGovernor | None = None,
 ) -> tuple[dict, bool]:
     """Score a single YT track. Returns ``(record, is_matched)``.
 
@@ -177,9 +181,17 @@ def _process_one_track(
             )
 
     telemetry = StrategyTelemetry()
-    candidates = search_tidal_candidates(
-        tidal_session, yt_track, telemetry=telemetry, stats=stats
-    )
+    try:
+        candidates = search_tidal_candidates(
+            tidal_session,
+            yt_track,
+            telemetry=telemetry,
+            stats=stats,
+            request_governor=request_governor,
+        )
+    except (TooManyRequests, requests.RequestException) as error:
+        log.warning("Tidal is temporarily unavailable for %r: %s", yt_title, error)
+        return {**base, "reason": "tidal-unavailable"}, False
     if candidates and candidates[0][0] >= SCORE_THRESHOLD:
         score, tidal_track = candidates[0]
         artist_obj = getattr(tidal_track, "artist", None)
@@ -226,6 +238,7 @@ def analyze_ytmusic_against_tidal(
     *,
     track_cache: TrackMatchCache | None = None,
     failure_cache: MatchFailureDatabase | None = None,
+    request_governor: AdaptiveRequestGovernor | None = None,
 ) -> tuple[list[dict], list[dict], dict]:
     """Match every YT Music track against Tidal without creating a playlist.
 
@@ -280,6 +293,7 @@ def analyze_ytmusic_against_tidal(
                     stats=search_stats,
                     track_cache=track_cache,
                     failure_cache=failure_cache,
+                    request_governor=request_governor,
                 ): idx
                 for idx, yt_track in enumerate(yt_tracks)
             }
@@ -318,11 +332,17 @@ def analyze_ytmusic_against_tidal(
         "total": total,
         "matched": len(matched),
         "not_found": len(not_found),
+        "tidal_unavailable": sum(
+            1 for record in not_found
+            if record.get("reason") == "tidal-unavailable"
+        ),
         "duration_seconds": round(elapsed, 2),
     }
     if search_stats.tracks_searched:
         stats["by_strategy"] = dict(search_stats.by_strategy)
         stats["telemetry_searched"] = search_stats.tracks_searched
+    if request_governor is not None:
+        stats["tidal_governor"] = request_governor.snapshot()
 
     if output_dir:
         pl_meta = get_playlist_metadata(yt_session, playlist_id)
@@ -346,6 +366,7 @@ def sync_ytmusic_to_tidal_wrapper(
     *,
     track_cache: TrackMatchCache | None = None,
     failure_cache: MatchFailureDatabase | None = None,
+    request_governor: AdaptiveRequestGovernor | None = None,
 ) -> tuple[list[dict], list[dict], dict, tidalapi.UserPlaylist]:
     """Sync (sync API). Use :func:`sync_ytmusic_to_tidal` for the async variant.
 
@@ -363,6 +384,7 @@ def sync_ytmusic_to_tidal_wrapper(
             progress_callback=progress_callback,
             track_cache=track_cache,
             failure_cache=failure_cache,
+            request_governor=request_governor,
         )
     )
 
@@ -377,6 +399,7 @@ async def sync_ytmusic_to_tidal(
     *,
     track_cache: TrackMatchCache | None = None,
     failure_cache: MatchFailureDatabase | None = None,
+    request_governor: AdaptiveRequestGovernor | None = None,
 ) -> tuple[list[dict], list[dict], dict, tidalapi.UserPlaylist]:
     """Analyze + create/find Tidal playlist + add matched tracks (dedup-aware)."""
     pl_meta = get_playlist_metadata(yt_session, playlist_id)
@@ -391,10 +414,23 @@ async def sync_ytmusic_to_tidal(
         progress_callback=progress_callback,
         track_cache=track_cache,
         failure_cache=failure_cache,
+        request_governor=request_governor,
     )
 
+    unavailable = int(stats.get("tidal_unavailable", 0))
+    if unavailable:
+        raise RuntimeError(
+            f"Tidal remained unavailable for {unavailable} track(s); "
+            "no playlist changes were made"
+        )
+
     try:
-        existing = await asyncio.to_thread(tidal_session.user.playlists)
+        if request_governor is None:
+            existing = await asyncio.to_thread(tidal_session.user.playlists)
+        else:
+            existing = await asyncio.to_thread(
+                request_governor.call, tidal_session.user.playlists
+            )
     except Exception as e:  # noqa: BLE001
         raise RuntimeError(
             "Could not list Tidal playlists; refusing to create a "
@@ -404,14 +440,32 @@ async def sync_ytmusic_to_tidal(
 
     existing_track_ids: set[int] = set()
     if target is None:
-        target = await asyncio.to_thread(
-            tidal_session.user.create_playlist,
-            target_name,
-            f"Imported from YouTube Music ({stats['matched']}/{stats['total']} tracks)",
+        description = (
+            f"Imported from YouTube Music "
+            f"({stats['matched']}/{stats['total']} tracks)"
         )
+        if request_governor is None:
+            target = await asyncio.to_thread(
+                tidal_session.user.create_playlist,
+                target_name,
+                description,
+            )
+        else:
+            target = await asyncio.to_thread(
+                request_governor.call,
+                tidal_session.user.create_playlist,
+                target_name,
+                description,
+            )
     else:
         try:
-            existing_track_ids = {t.id for t in await asyncio.to_thread(target.tracks)}
+            if request_governor is None:
+                existing_tracks = await asyncio.to_thread(target.tracks)
+            else:
+                existing_tracks = await asyncio.to_thread(
+                    request_governor.call, target.tracks
+                )
+            existing_track_ids = {t.id for t in existing_tracks}
         except Exception as e:  # noqa: BLE001
             raise RuntimeError(
                 "Could not load existing tracks from target playlist "
@@ -425,8 +479,16 @@ async def sync_ytmusic_to_tidal(
             if m.get("tidal_id") and m["tidal_id"] not in existing_track_ids
         ]
         if tidal_ids:
-            await asyncio.to_thread(
-                add_multiple_tracks_to_playlist, target, tidal_ids
-            )
+            if request_governor is None:
+                await asyncio.to_thread(
+                    add_multiple_tracks_to_playlist, target, tidal_ids
+                )
+            else:
+                await asyncio.to_thread(
+                    add_multiple_tracks_to_playlist,
+                    target,
+                    tidal_ids,
+                    request_governor=request_governor,
+                )
 
     return matched, not_found, stats, target

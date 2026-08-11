@@ -51,6 +51,50 @@ def test_add_multiple_tracks_retries_chunk_before_individual(mocker):
     assert add.call_count == 2
 
 
+def test_add_multiple_tracks_routes_reparse_and_add_through_governor(mocker):
+    class RecordingGovernor:
+        def __init__(self):
+            self.functions = []
+
+        def call(self, function, *args, **kwargs):
+            self.functions.append(function)
+            return function(*args, **kwargs)
+
+    playlist = _FakePlaylist(num_tracks=0)
+    governor = RecordingGovernor()
+
+    matched, not_found, cancelled, failed_ids = add_multiple_tracks_to_playlist(
+        playlist,
+        [1, 2],
+        request_governor=governor,
+    )
+
+    assert (matched, not_found, cancelled, failed_ids) == (2, 0, False, [])
+    assert playlist._reparse in governor.functions
+    assert playlist.add in governor.functions
+
+
+def test_governor_preserves_second_attempt_for_silent_single_track_refusal(mocker):
+    class RecordingGovernor:
+        def call(self, function, *args, **kwargs):
+            return function(*args, **kwargs)
+
+    playlist = _FakePlaylist(num_tracks=0)
+    add = mocker.patch.object(playlist, "add", return_value=[])
+
+    matched, not_found, _, failed_ids = add_multiple_tracks_to_playlist(
+        playlist,
+        [99],
+        request_governor=RecordingGovernor(),
+    )
+
+    assert matched == 0
+    assert not_found == 1
+    assert failed_ids == [99]
+    # One chunk call, then the legacy two attempts for a silent single refusal.
+    assert add.call_count == 3
+
+
 def test_add_multiple_tracks_counts_not_found_after_retries(mocker):
     """A track that every retry refuses is counted as not found exactly once.
 

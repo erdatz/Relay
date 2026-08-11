@@ -28,6 +28,8 @@ class YtmusicSettings(TypedDict, total=False):
     user: Optional[str]
     client_id: Optional[str]
     client_secret: Optional[str]
+    tidal_max_concurrency: int
+    tidal_rate_limit: float
 
 
 class SyncSettings(TypedDict, total=False):

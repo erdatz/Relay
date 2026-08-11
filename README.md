@@ -84,6 +84,34 @@ album or auto-generated shelf from the YouTube Music app, and likes may include
 non-music videos. Relay keeps the manual `ytmusicapi` connection for users who
 need that broader YouTube Music-specific library surface.
 
+### Tidal rate protection for YouTube imports
+
+YouTube → Tidal imports use one adaptive guard shared by track, artist, EP and
+album lookups as well as destination-playlist reads and writes. The default is
+at most 4 concurrent calls and 4 requests per second. When Tidal responds with
+HTTP 429, Relay honors `Retry-After`, pauses all workers together, halves the
+request rate, and then recovers gradually after successful calls. This avoids
+synchronized retry bursts while keeping unused network capacity available.
+
+If repeated 429 responses exhaust the retry budget, a shared circuit opens so
+queued tracks fail fast instead of each starting another retry storm. Relay
+marks those tracks as temporarily unavailable and does not create or update the
+destination playlist from an incomplete analysis; the user can retry safely
+after Tidal's cooldown.
+
+Most users should keep the defaults. Slow or heavily rate-limited accounts can
+set conservative overrides without changing the global Spotify tuning:
+
+```yaml
+ytmusic:
+  tidal_max_concurrency: 3
+  tidal_rate_limit: 3.0
+```
+
+The desktop shows when protection is active or cooling down, and the log keeps
+the starting guard plus a final request/429 summary even if the job fails. This
+makes tuning evidence-based rather than guesswork.
+
 ---
 
 ## Usage
@@ -157,5 +185,6 @@ src/spotify_to_tidal/
 |---|---|
 | Google connection says OAuth is not configured | Add the publisher-owned `google-oauth-client.json`; end users should never provide it |
 | YT Music manual connection returns empty results | Headers expired — reconnect with Google or re-run `--ytmusic-setup` |
+| Tidal reports `Too many requests` during a YouTube import | Relay now cools down and adapts automatically; if it repeats often, set the YouTube-specific limits above to `3` |
 | HTTP 429 from Tidal | Lower `max_concurrency` / `rate_limit` in `config.yml` |
 | `spotify_to_tidal` not found | Make sure the venv is active (`Activate.ps1` / `source .venv/bin/activate`) |

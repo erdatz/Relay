@@ -1278,6 +1278,41 @@ function cleanLogLine(line) {
   return line.replace(/^\s*((INFO|WARNING|ERROR|DEBUG):[^:]+:)\s*/, "").trim();
 }
 
+function updateTidalGuardStatus(line) {
+  const guard = $("tidalGuard");
+  const label = $("tidalGuardText");
+  if (/^Tidal request guard:/i.test(line)) {
+    guard.hidden = false;
+    guard.dataset.state = "active";
+    label.textContent = "Protección adaptativa de Tidal activa";
+    return;
+  }
+  if (/Tidal rate limit:|Too many requests/i.test(line)) {
+    guard.hidden = false;
+    guard.dataset.state = "cooldown";
+    label.textContent = "Tidal pidió una pausa · ajustando velocidad automáticamente";
+    return;
+  }
+  if (/Transient Tidal error:/i.test(line)) {
+    guard.hidden = false;
+    guard.dataset.state = "cooldown";
+    label.textContent = "Conexión inestable · reintentando sin perder el progreso";
+    return;
+  }
+  const summary = line.match(
+    /^Tidal request summary:\s*(\d+) requests,\s*(\d+) rate limits,\s*final\s*([\d.]+) req\/s/i
+  );
+  if (summary) {
+    guard.hidden = false;
+    // The summary is terminal: historical pauses should not leave the UI
+    // pulsing as if a cooldown were still in progress.
+    guard.dataset.state = "active";
+    label.textContent = Number(summary[2]) > 0
+      ? `Protección Tidal · ${summary[1]} solicitudes · ${summary[2]} pausas · ${summary[3]}/s final`
+      : `Protección Tidal · ${summary[1]} solicitudes · sin límites detectados`;
+  }
+}
+
 /* Registro colapsable (progressive disclosure): oculto por defecto;
    se expande a petición o automáticamente al fallar la sincronización. */
 function setLogExpanded(open) {
@@ -1343,6 +1378,8 @@ async function startSyncReal(route) {
   $("statMatched").textContent = "0";
   $("statMissing").textContent = "0";
   $("statRate").textContent = "—";
+  $("tidalGuard").hidden = true;
+  $("tidalGuard").dataset.state = "active";
   $("syncLog").innerHTML = "";
   setLogExpanded(false);
   const analyzing = analyzeMode && route === "yt";
@@ -1405,6 +1442,7 @@ async function startSyncReal(route) {
       if (SummaryParser.handleLine(state.realStats, clean)) updateRealStats();
       return;
     }
+    if (state.route === "yt") updateTidalGuardStatus(clean);
     addLog(clean, /error|could not|no se pudo/i.test(clean) ? "err" : undefined);
     if (SummaryParser.handleLine(state.realStats, clean)) updateRealStats();
   });

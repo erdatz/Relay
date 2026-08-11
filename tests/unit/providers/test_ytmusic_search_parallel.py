@@ -26,8 +26,10 @@ def test_parallel_queries_are_dispatched_concurrently(mocker):
 
     def fake_search(_session, query, limit=8, telemetry=None):
         seen.append(query)
-        # Each query returns a distinct candidate
-        return [_td_track(hash(query) & 0xFFFF, query, ["Artist"])]
+        # Primary is deliberately weak so the fallback batch must run.
+        if query == "Song Title Artist":
+            return [_td_track(1, "Unrelated", ["Other"], duration=999)]
+        return [_td_track(hash(query) & 0xFFFF, "Song Title", ["Artist"])]
 
     mocker.patch(
         "spotify_to_tidal.providers.ytmusic.search._search_tidal_for",
@@ -40,8 +42,7 @@ def test_parallel_queries_are_dispatched_concurrently(mocker):
     }
     candidates = search_tidal_candidates(session, yt_track)
 
-    # Every prioritised query should have been issued (we don't assert
-    # ordering — parallel pool may interleave).
+    # Primary is always first; the other query is issued only after it misses.
     assert "Song Title Artist" in seen
     assert "Artist - Song Title" in seen
     # Candidates are sorted by score, so the top entry has the highest score.

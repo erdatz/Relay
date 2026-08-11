@@ -2,6 +2,7 @@
 
 import os
 
+import requests
 import tidalapi
 import yaml
 
@@ -66,6 +67,78 @@ def test_open_tidal_session_restores_valid_tokens(tmp_path, mocker):
     )
     instance.login_oauth.assert_not_called()
     assert session is instance
+
+
+def test_open_tidal_session_routes_token_restore_through_governor(tmp_path, mocker):
+    session_file = tmp_path / ".session.yml"
+    session_file.write_text(
+        yaml.safe_dump(
+            {
+                "token_type": "Bearer",
+                "access_token": "acc",
+                "refresh_token": "ref",
+            }
+        ),
+        encoding="utf-8",
+    )
+    instance = mocker.patch(
+        "spotify_to_tidal.providers.tidal.auth.tidalapi.Session", autospec=True
+    ).return_value
+    instance.load_oauth_session.return_value = True
+    governor = mocker.Mock()
+    governor.call.side_effect = lambda function, *args, **kwargs: function(
+        *args, **kwargs
+    )
+
+    open_tidal_session(
+        session_file=str(session_file),
+        request_governor=governor,
+    )
+
+    assert governor.call.call_args.args[0] == instance.load_oauth_session
+
+
+def test_governed_restore_still_falls_back_to_oauth_for_revoked_token(
+    tmp_path, mocker
+):
+    session_file = tmp_path / ".session.yml"
+    session_file.write_text(
+        yaml.safe_dump(
+            {
+                "token_type": "Bearer",
+                "access_token": "revoked",
+                "refresh_token": "revoked",
+            }
+        ),
+        encoding="utf-8",
+    )
+    instance = mocker.patch(
+        "spotify_to_tidal.providers.tidal.auth.tidalapi.Session", autospec=True
+    ).return_value
+    response = requests.Response()
+    response.status_code = 401
+    instance.load_oauth_session.side_effect = requests.HTTPError(
+        "revoked", response=response
+    )
+    login = mocker.Mock(verification_uri_complete="https://tidal.example/verify")
+    future = mocker.Mock()
+    instance.login_oauth.return_value = (login, future)
+    instance.session_id = 1
+    instance.token_type = "Bearer"
+    instance.access_token = "new-access"
+    instance.refresh_token = "new-refresh"
+    governor = mocker.Mock()
+    governor.call.side_effect = lambda function, *args, **kwargs: function(
+        *args, **kwargs
+    )
+    mocker.patch("webbrowser.open")
+
+    open_tidal_session(
+        session_file=str(session_file),
+        request_governor=governor,
+    )
+
+    instance.login_oauth.assert_called_once()
 
 
 def test_open_tidal_session_writes_tokens_with_private_perms(tmp_path, mocker):

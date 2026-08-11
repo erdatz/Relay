@@ -56,6 +56,32 @@ class AppConfig:
     def ytmusic_client_secret(self) -> str | None:
         return self.ytmusic.get("client_secret")
 
+    @property
+    def ytmusic_tidal_max_concurrency(self) -> int:
+        """Maximum in-flight Tidal calls for YouTube matching.
+
+        Existing top-level tuning is inherited but capped at a safe default;
+        the YouTube block can opt into a different explicit ceiling.
+        """
+        inherited = min(max(self.max_concurrency, 1), 4)
+        raw = self.ytmusic.get("tidal_max_concurrency", inherited)
+        try:
+            value = int(raw)
+        except (TypeError, ValueError):
+            return inherited
+        return value if value > 0 else inherited
+
+    @property
+    def ytmusic_tidal_rate_limit(self) -> float:
+        """Initial/maximum Tidal request rate used by the adaptive governor."""
+        inherited = min(max(float(self.rate_limit), 1.0), 4.0)
+        raw = self.ytmusic.get("tidal_rate_limit", inherited)
+        try:
+            value = float(raw)
+        except (TypeError, ValueError):
+            return inherited
+        return value if value > 0 else inherited
+
     # --- Sync tuning -------------------------------------------------------
     @property
     def max_concurrency(self) -> int:

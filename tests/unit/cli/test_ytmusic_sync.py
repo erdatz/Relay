@@ -32,6 +32,7 @@ def _make_ctx(
     dry=False,
     target_name=None,
     output_dir=".",
+    config=None,
 ):
     return SimpleNamespace(
         args=SimpleNamespace(
@@ -46,6 +47,10 @@ def _make_ctx(
         ytmusic_user=None,
         ytmusic_client_id=None,
         ytmusic_client_secret=None,
+        config=config or SimpleNamespace(
+            ytmusic_tidal_max_concurrency=4,
+            ytmusic_tidal_rate_limit=4.0,
+        ),
     )
 
 
@@ -143,6 +148,67 @@ def test_sync_job_with_target_name_passes_it_through(mocker, capsys):
     assert len(_summary_lines(capsys)) == 1
 
 
+def test_sync_job_builds_one_governor_from_ytmusic_tuning(mocker, capsys):
+    governor = mocker.Mock()
+    governor.snapshot.return_value = {
+        "requests": 25,
+        "rate_limited": 2,
+        "current_rate": 2.5,
+    }
+    governor_cls = mocker.patch(
+        "spotify_to_tidal.cli.commands.ytmusic_sync.AdaptiveRequestGovernor",
+        return_value=governor,
+    )
+    sync_mock = mocker.patch(
+        "spotify_to_tidal.cli.commands.ytmusic_sync.sync_ytmusic_to_tidal_wrapper",
+        return_value=(
+            [],
+            [],
+            {"total": 0, "matched": 0, "not_found": 0, "duration_seconds": 0.1},
+            SimpleNamespace(name="Dest"),
+        ),
+    )
+    _patch_env(mocker)
+    config = SimpleNamespace(
+        ytmusic_tidal_max_concurrency=3,
+        ytmusic_tidal_rate_limit=5.5,
+    )
+
+    run_analyze_or_sync(_make_ctx(sync="PL123", config=config))
+
+    governor_cls.assert_called_once_with(max_concurrency=3, rate_limit=5.5)
+    assert sync_mock.call_args.kwargs["request_governor"] is governor
+    output = capsys.readouterr().out
+    assert "Tidal request guard: 3 concurrent, 5.5 req/s" in output
+    assert "Tidal request summary: 25 requests, 2 rate limits, final 2.5 req/s" in output
+
+
+def test_failed_job_still_prints_request_guard_summary(mocker, capsys):
+    governor = mocker.Mock()
+    governor.snapshot.return_value = {
+        "requests": 9,
+        "rate_limited": 3,
+        "current_rate": 1.0,
+    }
+    mocker.patch(
+        "spotify_to_tidal.cli.commands.ytmusic_sync.AdaptiveRequestGovernor",
+        return_value=governor,
+    )
+    mocker.patch(
+        "spotify_to_tidal.cli.commands.ytmusic_sync.sync_ytmusic_to_tidal_wrapper",
+        side_effect=RuntimeError("Tidal unavailable"),
+    )
+    _patch_env(mocker)
+
+    with pytest.raises(SystemExit):
+        run_analyze_or_sync(_make_ctx(sync="PL123"))
+
+    assert (
+        "Tidal request summary: 9 requests, 3 rate limits, final 1 req/s"
+        in capsys.readouterr().out
+    )
+
+
 # --- analyze path ------------------------------------------------------------
 def test_analyze_job_emits_single_summary(mocker, capsys):
     """--ytmusic-analyze (dry-run) emits the same one-line contract (T1 pin)."""
@@ -169,6 +235,28 @@ def test_analyze_job_emits_single_summary(mocker, capsys):
     assert summaries[0]["matched"] == 210
     assert summaries[0]["total"] == 213
     assert summaries[0]["not_found"] == 3
+
+
+def test_analyze_outage_emits_error_summary(mocker, capsys):
+    mocker.patch(
+        "spotify_to_tidal.cli.commands.ytmusic_sync.analyze_ytmusic_against_tidal",
+        return_value=(
+            [],
+            [{"yt_id": "v1", "reason": "tidal-unavailable"}],
+            {
+                "total": 1,
+                "matched": 0,
+                "not_found": 1,
+                "tidal_unavailable": 1,
+                "duration_seconds": 1.0,
+            },
+        ),
+    )
+    _patch_env(mocker)
+
+    run_analyze_or_sync(_make_ctx(analyze="PL456"))
+
+    assert _summary_lines(capsys)[0]["status"] == "error"
 
 
 def test_dry_run_forces_analyze_without_exports(mocker, capsys):

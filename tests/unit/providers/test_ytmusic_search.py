@@ -4,9 +4,14 @@ import threading
 import time
 from types import SimpleNamespace
 
+import pytest
+from tidalapi.exceptions import TooManyRequests
+
 from spotify_to_tidal.providers.ytmusic.search import (
     _MAX_ALBUMS_PER_ARTIST,
+    StrategyTelemetry,
     _run_queries_stream,
+    _search_tidal_for,
     search_tidal_candidates,
 )
 
@@ -90,6 +95,100 @@ def test_search_tidal_candidates_artist_fallback(mocker):
     assert candidates[0][1].id == 84_554_977
 
 
+def test_every_discography_http_call_uses_the_shared_governor(mocker):
+    class RecordingGovernor:
+        def __init__(self):
+            self.functions = []
+
+        def call(self, function, *args, **kwargs):
+            self.functions.append(function)
+            return function(*args, **kwargs)
+
+    governor = RecordingGovernor()
+    session = mocker.Mock()
+    artist = mocker.Mock()
+    artist.name = "Snavs"
+    decoy = SimpleNamespace(
+        id=1,
+        name="Different",
+        duration=999,
+        version="",
+        artists=[SimpleNamespace(name="Different")],
+        artist=SimpleNamespace(name="Different"),
+    )
+    ep = mocker.Mock()
+    ep.tracks.return_value = []
+    album = mocker.Mock()
+    album.name = "Album"
+    album.tracks.return_value = []
+    artist.get_top_tracks.return_value = [decoy]
+    artist.get_ep_singles.return_value = [ep]
+    artist.get_albums.return_value = [album]
+
+    def session_search(_query, *, models, limit):
+        model = models[0]
+        if model.__name__ == "Track":
+            return {"tracks": []}
+        return {"artists": [artist]}
+
+    session.search.side_effect = session_search
+    track = {
+        "title": "For You",
+        "artists": [{"name": "Snavs"}],
+        "duration_seconds": 179,
+    }
+
+    search_tidal_candidates(session, track, request_governor=governor)
+
+    assert session.search in governor.functions
+    assert artist.get_top_tracks in governor.functions
+    assert artist.get_ep_singles in governor.functions
+    assert ep.tracks in governor.functions
+    assert artist.get_albums in governor.functions
+    assert album.tracks in governor.functions
+
+
+def test_discography_rate_limit_stops_the_track_and_reports_outage(mocker):
+    session = mocker.Mock()
+    governor = mocker.Mock()
+    governor.call.side_effect = TooManyRequests(retry_after=30)
+    telemetry = StrategyTelemetry()
+    mocker.patch(
+        "spotify_to_tidal.providers.ytmusic.search._search_tidal_for",
+        return_value=[],
+    )
+
+    with pytest.raises(TooManyRequests):
+        search_tidal_candidates(
+            session,
+            {
+                "title": "For You",
+                "artists": [{"name": "Snavs"}],
+                "duration_seconds": 179,
+            },
+            telemetry=telemetry,
+            request_governor=governor,
+        )
+
+    assert telemetry.search_errors > 0
+
+
+def test_exhausted_governor_error_stops_query_fallbacks(mocker):
+    governor = mocker.Mock()
+    governor.call.side_effect = TooManyRequests(retry_after=30)
+    telemetry = StrategyTelemetry()
+
+    with pytest.raises(TooManyRequests):
+        _search_tidal_for(
+            mocker.Mock(),
+            "Song Artist",
+            telemetry=telemetry,
+            request_governor=governor,
+        )
+
+    assert telemetry.search_errors == 1
+
+
 # ----------------------------------------------- early-exit streaming
 def test_run_queries_stream_cancels_queued_futures():
     """``fut.cancel()`` is a no-op for futures already running, but
@@ -116,6 +215,7 @@ def test_run_queries_stream_cancels_queued_futures():
     def on_results(_tracks):
         if not stopped.is_set():
             stopped.set()  # next on_results short-circuits
+        return True
 
     # Patch the scorer to make every candidate score artificially high
     # so the threshold is hit immediately on the first candidate.
@@ -151,7 +251,7 @@ def test_search_tidal_candidates_short_circuits_on_high_confidence(mocker):
         artists=[SimpleNamespace(name="Snavs")],
         artist=SimpleNamespace(name="Snavs"),
     )
-    mocker.patch(
+    search = mocker.patch(
         "spotify_to_tidal.providers.ytmusic.search._search_tidal_for",
         side_effect=lambda s, q, limit=8, telemetry=None: [good] if q == "For You Snavs" else [],
     )
@@ -164,6 +264,7 @@ def test_search_tidal_candidates_short_circuits_on_high_confidence(mocker):
         "duration_seconds": 179,
     }
     candidates = search_tidal_candidates(session, track)
+    assert search.call_count == 1
     # Match found → Strategy 4 must NOT have been reached
     session.search.assert_not_called()
     assert candidates

@@ -91,3 +91,26 @@ def test_set_ytmusic_merge_and_save_roundtrip(tmp_path):
     assert loaded.ytmusic_client_secret() == "csec"
     assert loaded.spotify == {"client_id": "sp"}
     assert loaded.max_concurrency == 7
+
+
+def test_ytmusic_tidal_limits_have_safe_defaults_and_specific_overrides():
+    inherited = AppConfig({"max_concurrency": 10, "rate_limit": 10})
+    assert inherited.ytmusic_tidal_max_concurrency == 4
+    assert inherited.ytmusic_tidal_rate_limit == 4.0
+
+    conservative = AppConfig({"max_concurrency": 2, "rate_limit": 3})
+    assert conservative.ytmusic_tidal_max_concurrency == 2
+    assert conservative.ytmusic_tidal_rate_limit == 3.0
+
+    specific = AppConfig(
+        {
+            "max_concurrency": 10,
+            "rate_limit": 10,
+            "ytmusic": {
+                "tidal_max_concurrency": 3,
+                "tidal_rate_limit": 5.5,
+            },
+        }
+    )
+    assert specific.ytmusic_tidal_max_concurrency == 3
+    assert specific.ytmusic_tidal_rate_limit == 5.5

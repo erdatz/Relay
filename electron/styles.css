@@ -1176,6 +1176,46 @@ button {
   color: var(--text-faint);
 }
 
+.tidal-guard {
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+  min-height: 30px;
+  padding: 6px 11px;
+  border: 1px solid var(--border);
+  border-radius: var(--r-pill);
+  background: color-mix(in srgb, var(--surface) 86%, transparent);
+  color: var(--text-dim);
+  font-size: 11.5px;
+  line-height: 1.3;
+}
+
+.tidal-guard[hidden] { display: none; }
+
+.tidal-guard__dot {
+  width: 6px;
+  height: 6px;
+  flex: none;
+  border-radius: 50%;
+  background: var(--accent);
+  box-shadow: 0 0 0 3px color-mix(in srgb, var(--accent) 13%, transparent);
+}
+
+.tidal-guard[data-state="cooldown"] {
+  color: var(--warn);
+  border-color: color-mix(in srgb, var(--warn) 35%, var(--border));
+}
+
+.tidal-guard[data-state="cooldown"] .tidal-guard__dot {
+  background: var(--warn);
+  box-shadow: 0 0 0 3px color-mix(in srgb, var(--warn) 13%, transparent);
+  animation: guard-pulse 1.4s ease-in-out infinite;
+}
+
+@keyframes guard-pulse {
+  50% { opacity: 0.45; transform: scale(0.82); }
+}
+
 .stat--card {
   background: var(--surface);
   border: 1px solid var(--border);

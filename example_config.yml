@@ -31,3 +31,7 @@ rate_limit: 10
 #  user: 123456789                       # brand-account user id (optional)
 #  client_id:     ""                     # Google OAuth Client ID
 #  client_secret: ""                     # Google OAuth Client Secret
+#  # Tidal request guard for YouTube imports. Defaults inherit the top-level
+#  # values but are capped at 4, then adapt down/up automatically on HTTP 429.
+#  tidal_max_concurrency: 4
+#  tidal_rate_limit: 4.0

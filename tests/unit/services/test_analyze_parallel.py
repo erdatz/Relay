@@ -132,6 +132,73 @@ def test_analyze_progress_callback_called_for_every_track(mocker):
     assert all(t == 5 for _, t in calls)
 
 
+def test_analyze_shares_one_request_governor_across_every_track(mocker):
+    yt_tracks = [
+        {"videoId": f"v{i}", "title": f"T{i}",
+         "artists": [{"name": "A"}], "duration_seconds": 180}
+        for i in range(5)
+    ]
+    yt = _fake_yt_session(yt_tracks)
+    governor = mock.Mock()
+    governor.snapshot.return_value = {
+        "requests": 12,
+        "rate_limited": 1,
+        "current_rate": 2.0,
+    }
+    track_cache = mock.Mock()
+    track_cache.get.return_value = None
+    failure_cache = mock.Mock()
+    failure_cache.has_match_failure.return_value = False
+    seen = []
+
+    def fake_search(_session, _track, **kwargs):
+        seen.append(kwargs["request_governor"])
+        return []
+
+    mocker.patch(
+        "spotify_to_tidal.services.ytmusic_sync_service.search_tidal_candidates",
+        side_effect=fake_search,
+    )
+
+    _, _, stats = analyze_ytmusic_against_tidal(
+        yt,
+        mock.Mock(),
+        "any_id",
+        output_dir="",
+        request_governor=governor,
+        track_cache=track_cache,
+        failure_cache=failure_cache,
+    )
+
+    assert seen == [governor] * 5
+    assert stats["tidal_governor"] == governor.snapshot.return_value
+
+
+def test_analyze_counts_tidal_unavailable_separately(mocker):
+    yt = _fake_yt_session([
+        {"videoId": "v1", "title": "T1", "artists": [{"name": "A"}]},
+        {"videoId": "v2", "title": "T2", "artists": [{"name": "A"}]},
+    ])
+    mocker.patch(
+        "spotify_to_tidal.services.ytmusic_sync_service._process_one_track",
+        side_effect=[
+            ({"yt_id": "v1", "reason": "tidal-unavailable"}, False),
+            ({"yt_id": "v2", "reason": "no-candidates"}, False),
+        ],
+    )
+
+    _, _, stats = analyze_ytmusic_against_tidal(
+        yt,
+        mocker.Mock(),
+        "any_id",
+        output_dir="",
+        track_cache=mocker.Mock(),
+        failure_cache=mocker.Mock(),
+    )
+
+    assert stats["tidal_unavailable"] == 1
+
+
 def test_analyze_empty_playlist_short_circuits(mocker):
     yt = _fake_yt_session([])
     search = mocker.patch(

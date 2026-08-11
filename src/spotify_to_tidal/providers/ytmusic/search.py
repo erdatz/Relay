@@ -31,12 +31,15 @@ from __future__ import annotations
 import logging
 import threading
 import time
-from concurrent.futures import Future, ThreadPoolExecutor, as_completed
+from concurrent.futures import Future, ThreadPoolExecutor, as_completed, wait
 from dataclasses import dataclass, field
 from typing import Any
 
+import requests
 import tidalapi
+from tidalapi.exceptions import TooManyRequests
 
+from ...infrastructure.adaptive_request_governor import AdaptiveRequestGovernor
 from ...domain.matching.text import norm_tokens
 from ...domain.matching.ytmusic_tidal import (
     SCORE_THRESHOLD,
@@ -66,7 +69,11 @@ class StrategyTelemetry:
     """
 
     strategy_1_2_queries: int = 0
-    """Number of queries issued for the prioritised query set."""
+    """Number of queries submitted for the prioritised query set.
+
+    A queued fallback can still be cancelled before it reaches Tidal; the
+    governor snapshot is authoritative for actual request counts.
+    """
 
     strategy_1_2_candidates: int = 0
     """Tidal tracks returned (deduplicated) from the prioritised set."""
@@ -123,6 +130,20 @@ class SearchStats:
             self.by_strategy[key] = self.by_strategy.get(key, 0) + 1
 
 
+def _note_search_error(telemetry: StrategyTelemetry | None) -> None:
+    """Mark an upstream failure so callers never negative-cache the track."""
+    if telemetry is not None:
+        telemetry.search_errors += 1
+
+
+def _raise_exhausted_network_error(error: Exception, request_governor) -> None:
+    """Stop this track after the shared governor exhausts network retries."""
+    if request_governor is not None and isinstance(
+        error, (TooManyRequests, requests.RequestException)
+    ):
+        raise error
+
+
 # Generic publisher channels that should NOT trigger an artist-based fallback
 # (they would generate a huge amount of unrelated noise).
 _IGNORED_PUBLISHERS = frozenset(
@@ -148,15 +169,11 @@ _QUERY_WORKERS = 4
 # where the real match lives.
 _MAX_ALBUMS_PER_ARTIST = 8
 
-# Module-level shared pool for query dispatch. Each call to
-# ``_run_queries_stream`` used to create+destroy its own
-# ``ThreadPoolExecutor``, paying the thread-startup cost (≈1-2 ms/thread
-# × 4 threads × 200 tracks = 800-1600 ms of pure overhead) on every
-# ``analyze``. Reusing a single pool amortises that cost to one round of
-# thread startups. The pool size is set to ``_QUERY_WORKERS * 4`` so up
-# to 4 tracks' query batches can be in flight at once — same effective
-# parallelism as the per-track pools, minus the create/destroy churn.
-_SHARED_POOL_WORKERS = _QUERY_WORKERS * 4
+# Module-level shared pool for query dispatch. The adaptive request governor
+# is the system-wide concurrency authority; keeping only four query workers
+# prevents already-started futures from sitting behind it after an early hit,
+# so cancellation can actually remove queued fallback queries.
+_SHARED_POOL_WORKERS = _QUERY_WORKERS
 _shared_query_pool: ThreadPoolExecutor | None = None
 
 
@@ -171,8 +188,19 @@ def _get_shared_query_pool() -> ThreadPoolExecutor:
     return _shared_query_pool
 
 
+def _tidal_call(request_governor, function, *args, **kwargs):
+    """Apply the shared Tidal policy without duplicating call-site branches."""
+    if request_governor is not None:
+        return request_governor.call(function, *args, **kwargs)
+    return function(*args, **kwargs)
+
+
 def _search_tidal_for(
-    tidal_session, query: str, limit: int = 8, telemetry=None
+    tidal_session,
+    query: str,
+    limit: int = 8,
+    telemetry=None,
+    request_governor: AdaptiveRequestGovernor | None = None,
 ) -> list:
     """Run a single Tidal search, retrying transient failures.
 
@@ -181,14 +209,19 @@ def _search_tidal_for(
     ``telemetry.search_errors`` (when provided) so callers can avoid
     writing negative cache entries for what may be an outage.
     """
-    for attempt in range(3):
+    attempts = 1 if request_governor is not None else 3
+    for attempt in range(attempts):
         try:
-            results = tidal_session.search(
-                query, models=[tidalapi.media.Track], limit=limit
+            results = _tidal_call(
+                request_governor,
+                tidal_session.search,
+                query,
+                models=[tidalapi.media.Track],
+                limit=limit,
             )
             return list(results.get("tracks") or [])
         except Exception as e:  # noqa: BLE001
-            if attempt < 2:
+            if attempt < attempts - 1:
                 log.warning(
                     "tidal search failed for %r (attempt %d): %s",
                     query,
@@ -198,8 +231,11 @@ def _search_tidal_for(
                 time.sleep(1 + attempt)
             else:
                 log.warning("tidal search failed for %r: %s", query, e)
-                if telemetry is not None:
-                    telemetry.search_errors += 1
+                _note_search_error(telemetry)
+                if request_governor is not None and isinstance(
+                    e, (TooManyRequests, requests.RequestException)
+                ):
+                    raise
                 return []
     return []
 
@@ -212,14 +248,13 @@ def _run_queries_stream(
     *,
     on_track=None,
     telemetry=None,
+    request_governor: AdaptiveRequestGovernor | None = None,
 ) -> None:
     """Run all queries in parallel, streaming results as they arrive.
 
     ``on_results(tracks_list)`` is invoked once per completed query with
-    the list of Tidal tracks it returned. The whole point is to give
-    the caller the chance to *cancel* the remaining in-flight queries
-    (by throwing ``StopIteration`` out of ``on_results``) the moment a
-    high-confidence match is found.
+    the list of Tidal tracks it returned. Returning a truthy value cancels
+    queued fallbacks as soon as a high-confidence match is found.
 
     Uses the module-level shared pool — see :func:`_get_shared_query_pool`.
     Cancellation semantics:
@@ -236,18 +271,33 @@ def _run_queries_stream(
     if not queries:
         return
     pool = _get_shared_query_pool()
-    futures: dict[Future, str] = {
-        pool.submit(_search_tidal_for, tidal_session, q, limit, telemetry): q
-        for q in queries
-    }
+    futures: dict[Future, str] = {}
+    for query in queries:
+        if request_governor is None:
+            future = pool.submit(
+                _search_tidal_for, tidal_session, query, limit, telemetry
+            )
+        else:
+            future = pool.submit(
+                _search_tidal_for,
+                tidal_session,
+                query,
+                limit,
+                telemetry,
+                request_governor,
+            )
+        futures[future] = query
     try:
         for fut in as_completed(futures):
             try:
                 tracks = fut.result()
+            except (TooManyRequests, requests.RequestException):
+                raise
             except Exception as e:  # noqa: BLE001
                 log.warning("query %r failed: %s", futures[fut], e)
                 tracks = []
-            on_results(tracks)
+            if on_results(tracks):
+                break
     finally:
         # Cancel any in-flight query whose result we don't need.
         # PENDING futures are cancelled cleanly; RUNNING ones will
@@ -255,6 +305,10 @@ def _run_queries_stream(
         for fut in futures:
             if not fut.done():
                 fut.cancel()
+        # Running futures cannot be cancelled. Drain them before returning so
+        # a patched/test session or a closing real session is never used by a
+        # background request after this search call has finished.
+        wait(futures)
 
 
 def _score_into(
@@ -303,6 +357,7 @@ def search_tidal_candidates(
     *,
     telemetry: StrategyTelemetry | None = None,
     stats: SearchStats | None = None,
+    request_governor: AdaptiveRequestGovernor | None = None,
 ) -> list[tuple[float, Any]]:
     """Run multiple search strategies and return scored candidates.
 
@@ -332,22 +387,39 @@ def search_tidal_candidates(
     # --- Strategy 1+2: prioritised query set (stream, early-exit) -----------
     queries = build_query_set(yt_title, yt_artists)
     if queries:
-        if telemetry is not None:
-            telemetry.strategy_1_2_queries = len(queries)
         before = len(candidates)
 
-        def _on_query_result(tracks: list) -> None:
+        def _on_query_result(tracks: list) -> bool:
             if _max_score() >= SCORE_THRESHOLD:
-                return
+                return True
             _score_into(candidates, tracks, ctx)
+            return _max_score() >= SCORE_THRESHOLD
 
-        _run_queries_stream(
-            tidal_session,
-            queries,
-            limit=8,
-            on_results=_on_query_result,
-            telemetry=telemetry,
-        )
+        # Try the highest-confidence query first. Most clean music metadata
+        # resolves here, avoiding an eager fan-out of equivalent variants.
+        primary, *fallback_queries = queries
+        if request_governor is None:
+            primary_tracks = _search_tidal_for(
+                tidal_session, primary, 8, telemetry
+            )
+        else:
+            primary_tracks = _search_tidal_for(
+                tidal_session, primary, 8, telemetry, request_governor
+            )
+        submitted_queries = 1
+        primary_matched = _on_query_result(primary_tracks)
+        if not primary_matched and fallback_queries:
+            submitted_queries += len(fallback_queries)
+            _run_queries_stream(
+                tidal_session,
+                fallback_queries,
+                limit=8,
+                on_results=_on_query_result,
+                telemetry=telemetry,
+                request_governor=request_governor,
+            )
+        if telemetry is not None:
+            telemetry.strategy_1_2_queries = submitted_queries
 
         if telemetry is not None:
             telemetry.strategy_1_2_candidates = max(0, len(candidates) - before)
@@ -366,22 +438,37 @@ def search_tidal_candidates(
             if q and q not in title_queries:
                 title_queries.append(q)
         if title_queries:
-            if telemetry is not None:
-                telemetry.strategy_3_queries = len(title_queries)
             before = len(candidates)
 
-            def _on_title_result(tracks: list) -> None:
+            def _on_title_result(tracks: list) -> bool:
                 if _max_score() >= SCORE_THRESHOLD:
-                    return
+                    return True
                 _score_into(candidates, tracks, ctx)
+                return _max_score() >= SCORE_THRESHOLD
 
-            _run_queries_stream(
-                tidal_session,
-                title_queries,
-                limit=5,
-                on_results=_on_title_result,
-                telemetry=telemetry,
-            )
+            primary, *fallback_queries = title_queries
+            if request_governor is None:
+                primary_tracks = _search_tidal_for(
+                    tidal_session, primary, 5, telemetry
+                )
+            else:
+                primary_tracks = _search_tidal_for(
+                    tidal_session, primary, 5, telemetry, request_governor
+                )
+            submitted_queries = 1
+            primary_matched = _on_title_result(primary_tracks)
+            if not primary_matched and fallback_queries:
+                submitted_queries += len(fallback_queries)
+                _run_queries_stream(
+                    tidal_session,
+                    fallback_queries,
+                    limit=5,
+                    on_results=_on_title_result,
+                    telemetry=telemetry,
+                    request_governor=request_governor,
+                )
+            if telemetry is not None:
+                telemetry.strategy_3_queries = submitted_queries
             if telemetry is not None:
                 telemetry.strategy_3_candidates = max(0, len(candidates) - before)
             if _max_score() >= SCORE_THRESHOLD:
@@ -398,8 +485,12 @@ def search_tidal_candidates(
             if not yt_art or yt_art.lower() in _IGNORED_PUBLISHERS:
                 continue
             try:
-                search_res = tidal_session.search(
-                    yt_art, models=[tidalapi.Artist], limit=3
+                search_res = _tidal_call(
+                    request_governor,
+                    tidal_session.search,
+                    yt_art,
+                    models=[tidalapi.Artist],
+                    limit=3,
                 )
                 if telemetry is not None:
                     telemetry.strategy_4_queries += 1
@@ -415,20 +506,30 @@ def search_tidal_candidates(
                     # Phase 1: top tracks + EP singles (cheap, high precision).
                     artist_tracks: list = []
                     try:
-                        top = artist.get_top_tracks() or []
+                        top = _tidal_call(
+                            request_governor, artist.get_top_tracks
+                        ) or []
                         if telemetry is not None:
                             telemetry.strategy_4_top_tracks += len(top)
                         artist_tracks.extend(top)
                     except Exception as e:  # noqa: BLE001
                         log.warning("get_top_tracks failed for %r: %s", artist.name, e)
+                        _raise_exhausted_network_error(e, request_governor)
+                        _note_search_error(telemetry)
                     try:
-                        eps = artist.get_ep_singles() or []
+                        eps = _tidal_call(
+                            request_governor, artist.get_ep_singles
+                        ) or []
                         if telemetry is not None:
                             telemetry.strategy_4_ep_singles += len(eps)
                         for ep in eps:
-                            artist_tracks.extend(ep.tracks() or [])
+                            artist_tracks.extend(
+                                _tidal_call(request_governor, ep.tracks) or []
+                            )
                     except Exception as e:  # noqa: BLE001
                         log.warning("get_ep_singles failed for %r: %s", artist.name, e)
+                        _raise_exhausted_network_error(e, request_governor)
+                        _note_search_error(telemetry)
 
                     before = len(candidates)
                     _score_into(candidates, artist_tracks, ctx)
@@ -449,9 +550,13 @@ def search_tidal_candidates(
                     # (popularity-sorted by the Tidal API) keeps the
                     # worst case bounded.
                     try:
-                        all_albums = list(artist.get_albums() or [])
+                        all_albums = list(
+                            _tidal_call(request_governor, artist.get_albums) or []
+                        )
                     except Exception as e:  # noqa: BLE001
                         log.warning("get_albums failed for %r: %s", artist.name, e)
+                        _raise_exhausted_network_error(e, request_governor)
+                        _note_search_error(telemetry)
                         all_albums = []
                     if telemetry is not None:
                         telemetry.strategy_4_albums_total += len(all_albums)
@@ -462,9 +567,13 @@ def search_tidal_candidates(
                     album_tracks: list = []
                     for alb in albums:
                         try:
-                            album_tracks.extend(alb.tracks() or [])
+                            album_tracks.extend(
+                                _tidal_call(request_governor, alb.tracks) or []
+                            )
                         except Exception as e:  # noqa: BLE001
                             log.warning("album.tracks() failed for %r: %s", alb.name, e)
+                            _raise_exhausted_network_error(e, request_governor)
+                            _note_search_error(telemetry)
                     before = len(candidates)
                     _score_into(candidates, album_tracks, ctx)
                     if telemetry is not None:
@@ -480,5 +589,7 @@ def search_tidal_candidates(
                         return sorted(candidates.values(), key=lambda pair: -pair[0])
             except Exception as e:  # noqa: BLE001
                 log.warning("artist discography search failed for %r: %s", yt_art, e)
+                _note_search_error(telemetry)
+                _raise_exhausted_network_error(e, request_governor)
 
     return sorted(candidates.values(), key=lambda pair: -pair[0])

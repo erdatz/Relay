@@ -3,10 +3,15 @@
 from __future__ import annotations
 
 import time
-from typing import List
+from typing import TYPE_CHECKING, List
 
 import tidalapi
+from requests import RequestException
+from tidalapi.exceptions import TooManyRequests
 from tqdm import tqdm
+
+if TYPE_CHECKING:
+    from ...infrastructure.adaptive_request_governor import AdaptiveRequestGovernor
 
 __all__ = [
     "remove_indices_from_playlist",
@@ -30,12 +35,27 @@ def remove_indices_from_playlist(
     )
 
 
-def safe_reparse(playlist: tidalapi.UserPlaylist, retries: int = 5) -> bool:
+def _tidal_call(request_governor, function, *args, **kwargs):
+    if request_governor is not None:
+        return request_governor.call(function, *args, **kwargs)
+    return function(*args, **kwargs)
+
+
+def safe_reparse(
+    playlist: tidalapi.UserPlaylist,
+    retries: int = 5,
+    request_governor: "AdaptiveRequestGovernor | None" = None,
+) -> bool:
     """Try to reparse the playlist with exponential backoff. Returns success."""
-    for attempt in range(retries):
+    attempts = 1 if request_governor is not None else retries
+    for attempt in range(attempts):
         try:
-            playlist._reparse()
+            _tidal_call(request_governor, playlist._reparse)
             return True
+        except (TooManyRequests, RequestException):
+            if request_governor is not None:
+                raise
+            time.sleep(2 ** attempt)
         except Exception:  # noqa: BLE001
             time.sleep(2 ** attempt)
     return False
@@ -128,6 +148,7 @@ def add_multiple_tracks_to_playlist(
     chunk_size: int = 20,
     cancel_check=None,
     progress_cb=None,
+    request_governor: "AdaptiveRequestGovernor | None" = None,
 ) -> tuple[int, int, bool, List[int]]:
     """Add ``track_ids`` in chunks, retrying silently-skipped tracks one by one.
 
@@ -152,12 +173,20 @@ def add_multiple_tracks_to_playlist(
         if cancel_check is not None and cancel_check():
             return matched, not_found, True, failed_ids
         chunk = track_ids[offset : offset + chunk_size]
-        safe_reparse(playlist)
+        safe_reparse(playlist, request_governor=request_governor)
         added: list = []
-        for _attempt in range(2):
+        # Keep two functional attempts for Tidal's silent ``[]`` refusal.
+        # Governed exceptions are re-raised below because the governor already
+        # exhausted its own retry policy.
+        attempts = 2
+        for _attempt in range(attempts):
             try:
-                added = playlist.add(chunk)
+                added = _tidal_call(request_governor, playlist.add, chunk)
                 break
+            except (TooManyRequests, RequestException):
+                if request_governor is not None:
+                    raise
+                time.sleep(1)
             except Exception:  # noqa: BLE001
                 time.sleep(1)
         if len(added) < len(chunk):
@@ -166,13 +195,19 @@ def add_multiple_tracks_to_playlist(
                 if track_id in added_set:
                     matched += 1
                     continue
-                safe_reparse(playlist)
-                for _attempt in range(2):
+                safe_reparse(playlist, request_governor=request_governor)
+                for _attempt in range(attempts):
                     try:
-                        added_single = playlist.add([track_id])
+                        added_single = _tidal_call(
+                            request_governor, playlist.add, [track_id]
+                        )
                         if added_single:
                             matched += 1
                             break
+                    except (TooManyRequests, RequestException):
+                        if request_governor is not None:
+                            raise
+                        time.sleep(1)
                     except Exception:  # noqa: BLE001
                         time.sleep(1)
                 else:
