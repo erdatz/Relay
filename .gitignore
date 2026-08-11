@@ -54,3 +54,9 @@ evidence-*.txt
 reviewer-reliability*.json
 .fix_*.py
 .impeccable/
+
+# Tauri / Rust build artifacts
+src-tauri/target/
+src-tauri/binaries/
+src-tauri/gen/
+build/pyinstaller/

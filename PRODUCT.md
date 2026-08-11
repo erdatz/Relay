@@ -20,11 +20,11 @@ Local y privado — confirmado por el usuario como la promesa central. Toda la s
 
 ## Operating Context
 
-- App de escritorio Electron (ventana ~1180×880, mínimo 980×700) que envuelve el CLI Python; el CLI sigue disponible por terminal para uso avanzado (scripts `spotify_to_tidal` y `spotify_to_tidal_reimport`).
+- App de escritorio Tauri v2 (ventana ~1180×880, mínimo 980×700, shell Rust en `src-tauri/`) que envuelve el CLI Python; el CLI sigue disponible por terminal para uso avanzado (scripts `spotify_to_tidal` y `spotify_to_tidal_reimport`).
 - El usuario tiene cuentas reales: Spotify (requiere app de desarrollador con `client_id`/`client_secret` en `config.yml`), Tidal y/o YouTube Music.
 - Flujo guiado de 4 pasos: Conectar → Seleccionar → Sincronizar → Resultados, con estados de conexión por servicio visibles desde el inicio.
 - Los flujos de autenticación abren el navegador del usuario (OAuth de Spotify, `tidalapi`, OAuth de YouTube Music).
-- Windows es el entorno primario conocido (rutas `.venv\Scripts`, notas específicas en el README); el CLI también funciona en Linux y macOS y el arranque de Electron contempla `.venv/bin`.
+- Windows es el entorno primario conocido (rutas `.venv\Scripts`); el shell contempla `.venv/bin` en Linux/macOS y el motor empaquetado (PyInstaller) para la distribución.
 
 ## Capabilities and Constraints
 
@@ -43,7 +43,7 @@ Restricciones:
 
 ## Brand Commitments
 
-- Nombre del producto: **Relay** (`productName` en `electron/package.json`, título de ventana y cabecera de la UI). El repo y el CLI conservan el nombre `spotify_to_tidal`.
+- Nombre del producto: **Relay** (`productName` en `src-tauri/tauri.conf.json`, título de ventana y cabecera de la UI). El repo y el CLI conservan el nombre `spotify_to_tidal`.
 - Idioma de la UI: español únicamente (confirmado por el usuario). El README técnico está en inglés.
 - Copy de privacidad ya comprometido y vigente en la UI: «Todo ocurre en tu máquina: nada se sube a un servidor» y «Tu sesión queda guardada en este equipo. Puedes cerrarla cuando quieras con Desconectar» (el logout por servicio es parte del flujo, F2).
 - Tono del copy: español llano, directo, sin jerga técnica innecesaria («Conecta las cuentas», «Elige qué mover», «Listo»).
@@ -51,8 +51,7 @@ Restricciones:
 ## Evidence on Hand
 
 - `README.md`: documentación completa del CLI (rutas, configuración, troubleshooting).
-- `electron/package.json` (Relay 0.1.0), `electron/main.js`: bridge IPC real al CLI (env check, auth, sync, export) y `preload.js`.
-- `electron/`: todo el frontend (main.js, preload.js, index.html, app.js, styles.css, summary-parser.js, tt-copy.js) — la UI completa de 4 pasos vive junto al proceso principal.
+- `src-tauri/` (shell Rust): 14 comandos IPC al CLI real (env check, auth, sync, export, listados), OAuth Desktop de Google (PKCE + loopback) y token store sobre keyring; `src-tauri/ui/` tiene el frontend completo (index.html, app.js, styles.css, summary-parser.js, tt-copy.js, relay-adapter.js).
 - `src/spotify_to_tidal/`: arquitectura por capas (domain / providers / services / infrastructure / config / cli / scripts) con tests en `tests/` (unit + integration, pytest).
 - No hay testimonios, clientes, prensa ni métricas de uso. No fabricar ninguno.
 

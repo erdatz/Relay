@@ -65,7 +65,7 @@ Publisher setup (once per distributed app, not once per user):
 1. Enable **YouTube Data API v3** in the Google Cloud project.
 2. Configure the OAuth consent screen and create a **Desktop app** OAuth client.
 3. Download the client JSON as `google-oauth-client.json` in the project root.
-   Packaged builds must copy that file to Electron's resources directory.
+   Packaged builds must copy that file next to the app (the shell checks the project root and the app resources directory).
 
 `google-oauth-client.example.json` documents the expected shape. For local CI
 or development, `RELAY_GOOGLE_CLIENT_ID` and `RELAY_GOOGLE_CLIENT_SECRET` are
@@ -144,11 +144,60 @@ spotify_to_tidal_reimport --input "songs not found.txt" --playlist <TIDAL_PLAYLI
 
 ---
 
+## Desktop app (Relay)
+
+The GUI shell was migrated from Electron to **Tauri v2** (Rust): `src-tauri/`
+holds the shell, `src-tauri/ui/` the frontend assets (vanilla JS, no build
+step), and the Python CLI remains the engine, spawned per operation. The
+frontend contract (`window.relay`) is unchanged.
+
+```bash
+# dev (needs Rust + the project .venv)
+npm install
+npm run dev          # tauri dev
+
+# tests
+npm test             # cargo test (shell)
+pytest               # engine
+
+# packaged build (Windows: NSIS installer)
+.venv/Scripts/python -m pip install pyinstaller
+.venv/Scripts/python -m PyInstaller --noconfirm \
+  --distpath src-tauri/binaries --workpath build/pyinstaller \
+  packaging/relay_core.spec     # → src-tauri/binaries/relay-core-*.exe
+npm run build        # → src-tauri/target/release/bundle/nsis/*.exe
+```
+
+Key differences from the old Electron shell:
+
+- **Auth entry points**: the old `python -c` snippets became
+  `spotify_to_tidal.scripts.auth_desktop` (PyInstaller binaries cannot take
+  `-c`); the packaged engine routes by module name
+  (`packaging/relay_engine.py`).
+- **Secure token store**: Electron `safeStorage` → Rust `keyring` (Credential
+  Manager on Windows, Secret Service on Linux).
+- **Google OAuth Desktop**: ported to Rust (`src-tauri/src/oauth.rs`, PKCE +
+  loopback en 127.0.0.1); el renderer nunca recibe tokens.
+- **config.yml**: in dev it lives at the repo root; in a packaged install it
+  is created per-user under the app data dir on first run.
+- The engine is bundled as `relay-core.exe` (PyInstaller onefile) via
+  `bundle.externalBin`; in dev the shell uses the project `.venv` directly.
+
+QA mode (same flags as the old Electron shell):
+
+```bash
+RELAY_QA=1 npm run dev -- --smoke   # env:check end-to-end, exit 0
+RELAY_QA=1 npm run dev -- --env     # diagnóstico JSON
+```
+
+---
+
 ## Tests
 
 ```bash
 pip install -e ".[dev]"
-pytest
+pytest                 # engine (350+ tests)
+npm test               # shell Rust (cargo test)
 ```
 
 Tests are split by layer (`tests/unit/domain/`, `tests/unit/providers/`, etc.) so failures point at the broken layer.
@@ -171,11 +220,12 @@ src/spotify_to_tidal/
 └── scripts/        # Standalone tools (reimport_not_found)
 ```
 
-**Dependency flow:** `domain ← providers ← services ← cli/scripts`
+**Dependency flow:** `domain ← providers ← services ← cli/scripts ← shell (Tauri)`
 
 - Adding a provider = one folder under `providers/` + one service
 - Adding a CLI command = one file under `cli/commands/`
 - Adding an export format = one writer under `domain/exports/`
+- Adding a shell IPC channel = one `#[tauri::command]` in `src-tauri/src/commands.rs` + its adapter entry in `src-tauri/ui/relay-adapter.js`
 
 ---
 
