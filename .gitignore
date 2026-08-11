@@ -47,3 +47,9 @@ dmypy.json
 node_modules/
 # Local Pi runtime state
 .atl/
+
+# Temporary review/scratch artifacts (created during RDD sessions)
+evidence-*.txt
+reviewer-reliability*.json
+.fix_*.py
+.impeccable/
