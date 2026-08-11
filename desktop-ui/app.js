@@ -89,6 +89,7 @@ const state = {
   connected: { spotify: false, ytmusic: false, tidal: false, tidalSource: false, tidalTarget: false },
   selected: new Set(),
   stMode: "all",
+  ytMode: "sync", // F2a: "sync" | "analyze" (preview sin tocar Tidal)
   reimportName: null, // F1a: playlist destino del reimport (null = sync normal)
   stUri: "",
   playlistName: "Mis favoritos",
@@ -348,6 +349,9 @@ function updateDock() {
   const back = $("btnBack");
   const next = $("btnNext");
   const hint = $("dockHint");
+  // F2a: el preview (analyze) solo vive en la pantalla de selección.
+  const analyzeBtn = $("btnAnalyze");
+  if (analyzeBtn) analyzeBtn.hidden = state.step !== 2;
 
   if (state.step === 1) {
     back.hidden = true;
@@ -392,6 +396,11 @@ function updateDock() {
       hint.textContent = state.selected.size
         ? `${state.selected.size} playlists seleccionadas`
         : "Elige al menos una playlist";
+      // F2a: el preview (analyze) solo aplica a la ruta yt real.
+      if (analyzeBtn) {
+        analyzeBtn.hidden = !(REAL && state.route === "yt");
+        analyzeBtn.disabled = state.selected.size === 0;
+      }
     }
   } else if (state.step === 3) {
     // Durante la sync no hay "Volver" destructivo: la pantalla tiene su
@@ -1289,6 +1298,8 @@ async function startSyncReal(route) {
   state.cancelRequested = false;
   // El reimport es one-shot: la próxima sync vuelve al modo normal.
   state.reimportName = null;
+  // El analyze es one-shot: la próxima corrida vuelve a sync completo.
+  if (state.ytMode === "analyze") state.ytMode = "sync";
 
   $("btnCancelSync").hidden = false;
   $("btnShowResults").hidden = true;
@@ -1302,8 +1313,11 @@ async function startSyncReal(route) {
   $("statRate").textContent = "—";
   $("syncLog").innerHTML = "";
   setLogExpanded(false);
-  $("syncTitle").textContent = "Sincronizando";
-  $("syncSub").textContent = ROUTES[route].syncSub;
+  const analyzing = state.ytMode === "analyze" && route === "yt";
+  $("syncTitle").textContent = analyzing ? "Analizando" : "Sincronizando";
+  $("syncSub").textContent = analyzing
+    ? "Buscando coincidencias en Tidal — no se modifica tu biblioteca"
+    : ROUTES[route].syncSub;
 
   let options = {};
   if (route === "st") {
@@ -1315,7 +1329,8 @@ async function startSyncReal(route) {
           ? { mode: "playlists", playlistIds: [...state.selected] }
           : { mode: state.stMode };
   } else if (route === "yt") {
-    options = { playlists: [...state.selected] };
+    // F2a: analyze = preview (no crea playlist, escribe CSV/TXT).
+    options = { mode: state.ytMode, playlists: [...state.selected] };
   } else {
     // tt (D7): playlist de la cuenta origen + destino elegido.
     // Favoritos como destino exige el sentinel (el servicio lo interpreta);
@@ -1545,6 +1560,17 @@ stepNavs.forEach((li) => {
     const n = Number(li.dataset.stepnav);
     if (n < state.step && state.step !== 3) goTo(n);
   });
+});
+
+/* F2a: preview — analiza las playlists seleccionadas sin crear nada en
+   Tidal (corre --ytmusic-analyze por playlist; escribe CSV/TXT). */
+$("btnAnalyze").addEventListener("click", () => {
+  if (state.syncStarting || !reviewScopeReady()) return;
+  state.ytMode = "analyze";
+  state.syncStarting = true;
+  goTo(3);
+  startSync();
+  state.syncStarting = false;
 });
 
 $("btnNext").addEventListener("click", () => {

@@ -556,10 +556,16 @@ ipcMain.handle("sync:start", async (event, req) => {
     if (!Array.isArray(options.playlists)) {
       return { ok: false, error: "Lista de playlists inválida" };
     }
+    // F2a: modo "analyze" corre --ytmusic-analyze (preview sin tocar la
+    // librería Tidal, escribe CSV/TXT); el default es el sync completo.
+    const flag = options.mode === "analyze" ? "--ytmusic-analyze" : "--ytmusic-sync";
     for (const id of options.playlists || []) {
       if (typeof id !== "string" || !id) continue;
-      if (id === "LM") jobs.push(["-m", "spotify_to_tidal", "--ytmusic-liked"]);
-      else jobs.push(["-m", "spotify_to_tidal", "--ytmusic-sync", id]);
+      if (id === "LM" && options.mode !== "analyze") {
+        jobs.push(["-m", "spotify_to_tidal", "--ytmusic-liked"]);
+      } else {
+        jobs.push(["-m", "spotify_to_tidal", flag, id]);
+      }
     }
   } else if (route === "tt") {
     // REQ-106/D7: la ruta tt ejecuta la copia ENTRE DOS CUENTAS
