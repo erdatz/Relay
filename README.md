@@ -55,12 +55,34 @@ Optional settings: `sync_playlists` (sync only specific playlists), `excluded_pl
 
 ### YouTube Music (optional)
 
-One-time setup — pick one method:
+The Electron app uses the official Google OAuth desktop flow: the user clicks
+**Continue with Google**, chooses an account in the system browser, and returns
+to Relay automatically. Relay only requests read access to YouTube and stores
+the renewable token encrypted with the operating system credential store.
+
+Publisher setup (once per distributed app, not once per user):
+
+1. Enable **YouTube Data API v3** in the Google Cloud project.
+2. Configure the OAuth consent screen and create a **Desktop app** OAuth client.
+3. Download the client JSON as `google-oauth-client.json` in the project root.
+   Packaged builds must copy that file to Electron's resources directory.
+
+`google-oauth-client.example.json` documents the expected shape. For local CI
+or development, `RELAY_GOOGLE_CLIENT_ID` and `RELAY_GOOGLE_CLIENT_SECRET` are
+also supported. The real JSON is ignored by Git.
+
+The CLI keeps its existing compatibility methods:
 
 ```bash
-spotify_to_tidal --ytmusic-setup     # browser headers (quick, expires ~1h)
-spotify_to_tidal --ytmusic-oauth     # Google OAuth (recommended for long sessions)
+spotify_to_tidal --ytmusic-setup     # browser headers (manual fallback)
+spotify_to_tidal --ytmusic-oauth     # legacy ytmusicapi OAuth
 ```
+
+Coverage note: the official YouTube Data API exposes playlists owned by the
+account and the account's YouTube-wide likes. It does not expose every saved
+album or auto-generated shelf from the YouTube Music app, and likes may include
+non-music videos. Relay keeps the manual `ytmusicapi` connection for users who
+need that broader YouTube Music-specific library surface.
 
 ---
 
@@ -133,6 +155,7 @@ src/spotify_to_tidal/
 
 | Problem | Fix |
 |---|---|
-| YT Music returns empty results | Headers expired — re-run `--ytmusic-setup` or switch to `--ytmusic-oauth` |
+| Google connection says OAuth is not configured | Add the publisher-owned `google-oauth-client.json`; end users should never provide it |
+| YT Music manual connection returns empty results | Headers expired — reconnect with Google or re-run `--ytmusic-setup` |
 | HTTP 429 from Tidal | Lower `max_concurrency` / `rate_limit` in `config.yml` |
 | `spotify_to_tidal` not found | Make sure the venv is active (`Activate.ps1` / `source .venv/bin/activate`) |

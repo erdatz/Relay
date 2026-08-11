@@ -52,7 +52,7 @@ Restricciones:
 
 - `README.md`: documentación completa del CLI (rutas, configuración, troubleshooting).
 - `electron/package.json` (Relay 0.1.0), `electron/main.js`: bridge IPC real al CLI (env check, auth, sync, export) y `preload.js`.
-- `desktop-ui/`: `index.html`, `app.js`, `styles.css`, `summary-parser.js`, `tt-copy.js` — la UI completa de 4 pasos (la limpieza F4 eliminó las capturas de estados anteriores).
+- `electron/`: todo el frontend (main.js, preload.js, index.html, app.js, styles.css, summary-parser.js, tt-copy.js) — la UI completa de 4 pasos vive junto al proceso principal.
 - `src/spotify_to_tidal/`: arquitectura por capas (domain / providers / services / infrastructure / config / cli / scripts) con tests en `tests/` (unit + integration, pytest).
 - No hay testimonios, clientes, prensa ni métricas de uso. No fabricar ninguno.
 

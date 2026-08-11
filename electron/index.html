@@ -382,6 +382,76 @@
       </div>
     </section>
 
+    <!-- ============ CONEXIÓN YOUTUBE MUSIC (OAuth de escritorio + alternativa avanzada) ============ -->
+    <div class="review-backdrop" id="ytSetupBackdrop" hidden></div>
+    <section class="review-panel yt-setup" id="ytSetupPanel" role="dialog" aria-modal="true" aria-labelledby="ytSetupTitle" hidden>
+      <div class="review-panel__head">
+        <div>
+          <p class="yt-setup__eyebrow">Conexión segura</p>
+          <h2 id="ytSetupTitle">Tu música de YouTube, sin copiar códigos</h2>
+        </div>
+        <button class="review-panel__close" id="btnYtSetupClose" type="button" aria-label="Cerrar la conexión">Cerrar</button>
+      </div>
+
+      <div class="yt-oauth-card" id="ytOAuthCard">
+        <div class="yt-oauth-card__mark" aria-hidden="true">
+          <svg viewBox="0 0 28 20" width="28" height="20"><path d="M27.4 3.1A3.5 3.5 0 0 0 25 .6C22.8 0 18.6 0 14 0S5.2 0 3 .6A3.5 3.5 0 0 0 .6 3.1C0 5.3 0 8.7 0 10s0 4.7.6 6.9A3.5 3.5 0 0 0 3 19.4c2.2.6 6.4.6 11 .6s8.8 0 11-.6a3.5 3.5 0 0 0 2.4-2.5c.6-2.2.6-5.6.6-6.9s0-4.7-.6-6.9Z" fill="currentColor"/><path d="m11.2 14.2 7.3-4.2-7.3-4.2v8.4Z" fill="#11120f"/></svg>
+        </div>
+        <div class="yt-oauth-card__copy">
+          <h3>Continuar con Google</h3>
+          <p>Relay abrirá tu navegador para que elijas la cuenta. La contraseña nunca pasa por la app.</p>
+        </div>
+        <ul class="yt-oauth-facts" aria-label="Detalles de seguridad">
+          <li><span aria-hidden="true">✓</span> Solo lectura</li>
+          <li><span aria-hidden="true">✓</span> Acceso revocable</li>
+          <li><span aria-hidden="true">✓</span> Credencial cifrada en este equipo</li>
+        </ul>
+        <div class="yt-oauth-card__actions">
+          <button class="btn btn--primary yt-oauth-card__button" id="btnYtOAuthStart" type="button">Continuar con Google</button>
+          <button class="btn btn--ghost btn--sm" id="btnYtOAuthCancel" type="button" hidden>Cancelar</button>
+        </div>
+      </div>
+
+      <div class="yt-setup__status-wrap" id="ytSetupStatusWrap" hidden>
+        <span class="yt-setup__status-dot" aria-hidden="true"></span>
+        <p class="yt-setup__status" id="ytSetupStatus" role="status" aria-live="polite"></p>
+      </div>
+
+      <details class="yt-advanced" id="ytAdvanced">
+        <summary>
+          <span>
+            <strong>Conexión manual</strong>
+            <small>Alternativa para instalaciones sin OAuth configurado</small>
+          </span>
+          <span class="yt-advanced__chevron" aria-hidden="true">⌄</span>
+        </summary>
+        <div class="yt-advanced__body">
+          <p class="yt-advanced__warning">Esta opción usa una cookie de sesión. Puede expirar y requiere copiarla desde las herramientas del navegador.</p>
+          <ol class="yt-setup__steps">
+            <li class="yt-setup__row">
+              <div class="yt-setup__step-text">
+                <p class="yt-setup__step-title">Abrí YouTube Music e iniciá sesión</p>
+                <p class="yt-setup__step-hint">Luego abrí F12 → Network y recargá la página.</p>
+              </div>
+              <button class="btn btn--secondary btn--sm" id="btnYtSetupOpen" type="button">Abrir YouTube Music</button>
+            </li>
+            <li>
+              <p class="yt-setup__step-title">Copiá la cookie de una petición a <code>music.youtube.com/youtubei</code></p>
+              <p class="yt-setup__step-hint">En Headers, buscá <code>cookie</code>, hacé clic derecho y elegí Copy value.</p>
+            </li>
+            <li>
+              <label class="yt-setup__label" for="ytCookieInput">Pegá la cookie</label>
+              <textarea class="yt-setup__textarea" id="ytCookieInput" rows="4" spellcheck="false" aria-label="Cookie de YouTube" placeholder="__Secure-3PAPISID=...; SID=...; HSID=..."></textarea>
+              <p class="yt-setup__field-hint">También podés pegar el bloque completo de Request Headers.</p>
+              <div class="yt-setup__save-row">
+                <button class="btn btn--primary" id="btnYtSetupSave" type="button" disabled>Guardar conexión manual</button>
+              </div>
+            </li>
+          </ol>
+        </div>
+      </details>
+    </section>
+
     <!-- ============ PANTALLA 3: SINCRONIZAR ============ -->
     <section class="screen" data-step="3" hidden>
       <div class="screen__head screen__head--center">

@@ -545,14 +545,21 @@ function applyEnvToConnect() {
   else markDisconnected("tidalSource");
   if (envState.tidalTarget) markConnected("tidalTarget", sessionLabel);
   else markDisconnected("tidalTarget");
-  if (envState.ytmusicOk) markConnected("ytmusic", sessionLabel);
+  if (envState.ytmusicOk) {
+    markConnected(
+      "ytmusic",
+      envState.ytmusicMode === "official" ? "Conectado con Google" : "Conexión manual"
+    );
+  }
   else markDisconnected("ytmusic");
 
   // Sin diagnósticos de ingeniería en la UI: solo avisar si falta el CLI.
   const note = $("pageNote");
-  note.textContent = envState.pythonOk
-    ? ""
-    : "No se encontró el CLI de Python del proyecto (revisa que exista la carpeta .venv).";
+  note.textContent = !envState.pythonOk
+    ? "No se encontró el CLI de Python del proyecto (revisa que exista la carpeta .venv)."
+    : envState.ytmusicNeedsReconnect
+      ? "La sesión de Google ya no se puede leer. Desconectá YouTube Music y volvé a conectarla."
+      : "";
   note.style.color = "var(--text-faint)";
 }
 
@@ -608,8 +615,8 @@ async function realAuth(name) {
     : "No se detectó la sesión. Revisa tu conexión y vuelve a intentarlo";
 }
 
-/* Cierre de sesión por servicio (F2): borra los archivos de
-   sesión/oauth de la cuenta en main.js y re-sincroniza la UI. */
+/* Cierre de sesión por servicio: revoca cuando es posible, borra la
+   credencial local y vuelve a sincronizar el estado visible. */
 async function logoutProvider(name) {
   if (!REAL) {
     markDisconnected(name);
@@ -628,7 +635,9 @@ async function logoutProvider(name) {
   await refreshEnv();
   applyEnvToConnect();
   $("dockHint").textContent = res.ok
-    ? (res.removed.length ? "Sesión cerrada" : "No había sesión guardada")
+    ? (res.warning
+      ? "Sesión cerrada en este equipo; Google no confirmó la revocación remota"
+      : res.removed.length ? "Sesión cerrada" : "No había sesión guardada")
     : `No se pudo cerrar la sesión: ${res.error}`;
 }
 
@@ -639,7 +648,12 @@ function initReal() {
   $("winClose").addEventListener("click", () => window.relay.winClose());
 
   Object.keys(SERVICES).forEach((name) => {
-    $(SERVICES[name].btn).addEventListener("click", () => realAuth(name));
+    $(SERVICES[name].btn).addEventListener("click", () => {
+      // YouTube usa su flujo OAuth Desktop dedicado; los otros servicios
+      // conservan el bridge genérico de autenticación del CLI.
+      if (name === "ytmusic") openYtSetupModal();
+      else realAuth(name);
+    });
     $(SERVICES[name].logout).addEventListener("click", () => logoutProvider(name));
   });
 
@@ -1696,6 +1710,194 @@ $("reviewPanel").addEventListener("keydown", (event) => {
   }
 });
 
+/* ---------- Conexión YouTube Music ----------
+   Flujo principal: OAuth de escritorio en el navegador del sistema. La
+   cookie manual queda disponible como compatibilidad avanzada. */
+let ytSetupBusy = false;
+let ytOAuthBusy = false;
+
+function openYtSetupModal() {
+  const panel = $("ytSetupPanel");
+  $("ytCookieInput").value = "";
+  $("btnYtSetupSave").disabled = true;
+  $("ytAdvanced").open = false;
+  setYtOAuthBusy(false);
+  setYtSetupStatus("");
+  $("ytSetupBackdrop").hidden = false;
+  panel.hidden = false;
+  panel.setAttribute("tabindex", "-1");
+  panel.focus();
+}
+
+function closeYtSetupModal() {
+  if (ytOAuthBusy && REAL) window.relay.ytmusicOAuthCancel().catch(() => {});
+  ytOAuthBusy = false;
+  $("ytSetupPanel").hidden = true;
+  $("ytSetupBackdrop").hidden = true;
+  $("btnConnectYouTube").focus();
+}
+
+function setYtSetupStatus(msg, kind) {
+  const st = $("ytSetupStatus");
+  const wrap = $("ytSetupStatusWrap");
+  st.textContent = msg;
+  wrap.hidden = !msg;
+  if (msg) wrap.dataset.kind = kind || "neutral";
+  else delete wrap.dataset.kind;
+}
+
+function setYtOAuthBusy(busy) {
+  ytOAuthBusy = busy;
+  const button = $("btnYtOAuthStart");
+  button.disabled = busy;
+  button.textContent = busy ? "Esperando confirmación…" : "Continuar con Google";
+  $("btnYtOAuthCancel").hidden = !busy;
+  $("ytOAuthCard").dataset.busy = String(busy);
+}
+
+async function startYtOAuth() {
+  if (ytOAuthBusy) return;
+  setYtOAuthBusy(true);
+  setYtSetupStatus("Se abrió tu navegador. Elegí una cuenta y autorizá el acceso de solo lectura.", "busy");
+
+  let res;
+  try {
+    res = REAL
+      ? await window.relay.ytmusicOAuthStart()
+      : await new Promise((resolve) => setTimeout(() => resolve({ ok: true, label: "Cuenta de prueba" }), 450));
+  } catch (err) {
+    res = { ok: false, error: err && err.message ? err.message : String(err) };
+  }
+
+  if (res.ok) {
+    setYtSetupStatus("Cuenta conectada. Preparando tu biblioteca…", "ok");
+    if (REAL) {
+      try { await refreshEnv(); } catch { /* El estado visible ya confirma la conexión. */ }
+    }
+    applyEnvToConnect();
+    markConnected("ytmusic", res.label || "Conectado con Google");
+    $("dockHint").textContent = "";
+    setYtOAuthBusy(false);
+    setTimeout(closeYtSetupModal, REDUCED ? 0 : 320);
+    return;
+  }
+
+  setYtOAuthBusy(false);
+  if (res.cancelled) {
+    setYtSetupStatus("Conexión cancelada. No se guardó ningún acceso.");
+    return;
+  }
+  if (res.code === "oauth_not_configured") $("ytAdvanced").open = true;
+  setYtSetupStatus(res.error || "No se pudo completar la conexión con Google.", "error");
+}
+
+async function cancelYtOAuth() {
+  if (!ytOAuthBusy) return;
+  if (REAL) {
+    try { await window.relay.ytmusicOAuthCancel(); } catch { /* El flujo también se cancela al cerrar. */ }
+  }
+  setYtOAuthBusy(false);
+  setYtSetupStatus("Conexión cancelada. No se guardó ningún acceso.");
+}
+
+/* Extrae la cookie del texto pegado: si el texto trae líneas "cookie: valor"
+   (bloque completo de Request Headers), toma el valor; si no, usa el texto
+   tal cual (el usuario pegó solo la cookie). */
+function extractCookieValue(raw) {
+  const lines = String(raw || "").split(/\r?\n/);
+  const line = lines.map((l) => l.trim()).find((l) => /^cookie:/i.test(l));
+  if (line) return line.replace(/^cookie:\s*/i, "").trim();
+  return String(raw || "").trim();
+}
+
+async function saveYtSetup() {
+  if (ytSetupBusy) return;
+  const cookieValue = extractCookieValue($("ytCookieInput").value);
+  if (!cookieValue) return;
+  // Validación temprana sin Python: ytmusicapi exige __Secure-3PAPISID para
+  // recalcular el SAPISIDHASH (sapisid_from_cookie); sin él la sesión falla
+  // en el backend con un mensaje confuso.
+  if (!cookieValue.includes("__Secure-3PAPISID")) {
+    setYtSetupStatus("Esa cookie no parece de una sesión autenticada de YouTube (falta __Secure-3PAPISID). Revisá que estés logueado en YouTube Music y copiá el valor de una petición a music.youtube.com/youtubei.", "error");
+    return;
+  }
+  // X-Goog-AuthUser va fijo en 0 (cuenta única; ytmusicapi solo exige que el
+  // header exista). El authorization se genera con el marcador SAPISIDHASH:
+  // ytmusicapi lo recalcula real en cada request (el valor no importa).
+  const block = `Cookie: ${cookieValue}\nX-Goog-AuthUser: 0\nauthorization: SAPISIDHASH 0_dummy`;
+  ytSetupBusy = true;
+  const btn = $("btnYtSetupSave");
+  btn.disabled = true;
+  setYtSetupStatus("Guardando y verificando la conexión manual…", "busy");
+  let res;
+  try {
+    res = await window.relay.ytmusicSetup(block);
+  } catch (err) {
+    res = { ok: false, error: (err && err.message) ? err.message : String(err) };
+  }
+  if (res.ok) {
+    try {
+      await refreshEnv();
+    } catch {
+      // El chequeo de entorno falló: dejar la UI en el estado actual.
+    }
+    applyEnvToConnect();
+    if (envState && envState.ytmusicOk) markConnected("ytmusic", "Conexión manual");
+    closeYtSetupModal();
+    $("dockHint").textContent = "";
+  } else {
+    const detail = res.detail ? ` ${res.detail}` : "";
+    setYtSetupStatus(
+      res.error ? `${res.error}${detail}` : "No se pudo verificar la conexión manual.",
+      "error"
+    );
+    btn.disabled = false;
+  }
+  ytSetupBusy = false;
+}
+
+$("ytCookieInput").addEventListener("input", (e) => {
+  $("btnYtSetupSave").disabled = !e.target.value.trim() || ytSetupBusy;
+});
+
+$("btnYtOAuthStart").addEventListener("click", startYtOAuth);
+$("btnYtOAuthCancel").addEventListener("click", cancelYtOAuth);
+$("btnYtSetupSave").addEventListener("click", saveYtSetup);
+$("btnYtSetupClose").addEventListener("click", closeYtSetupModal);
+$("ytSetupBackdrop").addEventListener("click", closeYtSetupModal);
+
+/* "Abrir YouTube Music": abre el navegador del sistema en music.youtube.com
+   (el handler shell:openExternal de main.js solo permite esa URL). */
+$("btnYtSetupOpen").addEventListener("click", () => {
+  if (REAL) {
+    window.relay.openExternal("https://music.youtube.com");
+  } else {
+    window.open("https://music.youtube.com", "_blank");
+  }
+});
+$("ytSetupPanel").addEventListener("keydown", (event) => {
+  if (event.key === "Escape") {
+    closeYtSetupModal();
+    return;
+  }
+  // Trampa de foco mínima: Tab cicla dentro del diálogo (a11y).
+  if (event.key === "Tab") {
+    const focusables = $("ytSetupPanel").querySelectorAll(
+      "button, [href], input, select, textarea, [tabindex]:not([tabindex='-1'])"
+    );
+    if (!focusables.length) return;
+    const first = focusables[0];
+    const last = focusables[focusables.length - 1];
+    if (event.shiftKey && document.activeElement === first) {
+      event.preventDefault();
+      last.focus();
+    } else if (!event.shiftKey && document.activeElement === last) {
+      event.preventDefault();
+      first.focus();
+    }
+  }
+});
+
 /* ---------- Pantalla 4: resultados ---------- */
 function renderResults() {
   if (REAL) renderResultsReal();
@@ -1948,7 +2150,6 @@ function download(name, content) {
 /* ---------- Init ---------- */
 if (REAL) {
   // En Electron la app ES la ventana: sin marco fingido ni fondo de demo.
-  document.body.classList.add("is-real");
   initReal();
 } else {
   $("pageNote").textContent = "Prototipo de UI. Interacción simulada con datos de ejemplo. No conecta cuentas reales.";

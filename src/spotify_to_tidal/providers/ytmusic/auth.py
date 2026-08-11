@@ -14,6 +14,7 @@ from __future__ import annotations
 
 import hashlib
 import json
+import os
 import time
 from http.cookies import SimpleCookie
 from pathlib import Path
@@ -24,6 +25,8 @@ except ImportError:  # pragma: no cover
     YTMusic = None  # type: ignore[assignment]
 
 from spotify_to_tidal.infrastructure.session_paths import chmod_private
+
+from .youtube_data import YouTubeDataSession
 
 __all__ = [
     "open_ytmusic_session",
@@ -149,8 +152,14 @@ def open_ytmusic_session(
     """Authenticate against YouTube Music.
 
     If the file name contains ``oauth.json`` we use the OAuth flow,
-    otherwise we treat it as a browser-headers JSON.
+    otherwise we treat it as a browser-headers JSON.  The Electron app passes
+    an official short-lived YouTube Data API token through the child-process
+    environment; that mode intentionally requires no credential file.
     """
+    official_token = os.environ.get("RELAY_YOUTUBE_ACCESS_TOKEN", "").strip()
+    if official_token:
+        return YouTubeDataSession(official_token)
+
     if YTMusic is None:
         raise ImportError(
             "ytmusicapi is not installed. Run `pip install ytmusicapi` to "

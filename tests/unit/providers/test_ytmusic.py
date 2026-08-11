@@ -157,3 +157,18 @@ def test_open_ytmusic_session_oauth_skips_header_cleanup(mocker):
     )
 
     clean_mock.assert_not_called()
+
+
+def test_open_ytmusic_session_prefers_official_access_token_without_auth_file(
+    mocker, monkeypatch
+):
+    """Electron can pass a short-lived official token without writing it to disk."""
+    monkeypatch.setenv("RELAY_YOUTUBE_ACCESS_TOKEN", "official-token")
+    adapter = mocker.patch(
+        "spotify_to_tidal.providers.ytmusic.auth.YouTubeDataSession"
+    )
+
+    result = open_ytmusic_session("file-that-does-not-exist.json")
+
+    adapter.assert_called_once_with("official-token")
+    assert result is adapter.return_value

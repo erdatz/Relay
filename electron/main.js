@@ -1,19 +1,21 @@
 /* ============================================================
    Relay - proceso principal de Electron
-   - Ventana de la app (carga desktop-ui/index.html)
+   - Ventana de la app (carga index.html, todo el frontend vive en electron/)
    - Bridge al CLI real: spawn del Python del .venv del proyecto
-   - IPC: env:check, auth:start, sync:start/cancel, export:open
+   - IPC: env:check, auth:start, ytmusic:oauth-start/setup, shell:openExternal, sync:start/cancel, export:open
    - Botones de ventana (min/max/close) funcionales
    ============================================================ */
 
 "use strict";
 
-const { app, BrowserWindow, ipcMain, shell } = require("electron");
+const { app, BrowserWindow, ipcMain, safeStorage, shell } = require("electron");
 const { spawn } = require("child_process");
 const fs = require("fs");
 const path = require("path");
 const { latestNotFoundFile } = require("./not-found-files.js");
-const TidalCopy = require("../desktop-ui/tt-copy.js");
+const TidalCopy = require("./tt-copy.js");
+const GoogleOAuth = require("./youtube-oauth.js");
+const { createSecureTokenStore } = require("./secure-token-store.js");
 
 // No añadimos dependencias extra: parseo YAML mínimo por nuestra cuenta.
 const parseConfigYml = (() => {
@@ -64,7 +66,7 @@ const parseConfigYml = (() => {
 })();
 
 const PROJECT_ROOT = path.resolve(__dirname, "..");
-const DESKTOP_UI = path.join(PROJECT_ROOT, "desktop-ui", "index.html");
+const DESKTOP_UI = path.join(__dirname, "index.html");
 const PYTHON = fs.existsSync(path.join(PROJECT_ROOT, ".venv", "Scripts", "python.exe"))
   ? path.join(PROJECT_ROOT, ".venv", "Scripts", "python.exe")
   : fs.existsSync(path.join(PROJECT_ROOT, ".venv", "bin", "python"))
@@ -83,6 +85,95 @@ function sessionDir() {
     sessionDirCache = path.join(app.getPath("userData"), "sessions");
   }
   return sessionDirCache;
+}
+
+let youtubeStoreCache = null;
+let youtubeOAuthAbort = null;
+
+function youtubeTokenStore() {
+  if (!youtubeStoreCache) {
+    youtubeStoreCache = createSecureTokenStore({
+      directory: path.join(app.getPath("userData"), "credentials"),
+      safeStorage,
+    });
+  }
+  return youtubeStoreCache;
+}
+
+/* Publisher-owned credentials. A packaged build includes the downloaded
+   Desktop OAuth JSON as an extra resource; development can use the same file
+   at the project root or environment variables. Legacy ytmusicapi clients
+   are intentionally excluded because they are not Desktop loopback clients. */
+function resolveGoogleClientConfig() {
+  const candidates = [
+    path.join(PROJECT_ROOT, "google-oauth-client.json"),
+    path.join(process.resourcesPath || PROJECT_ROOT, "google-oauth-client.json"),
+  ];
+  return GoogleOAuth.resolveClientConfig({ candidateFiles: candidates });
+}
+
+async function fetchYouTubeAccountLabel(accessToken, { signal } = {}) {
+  const url = new URL("https://www.googleapis.com/youtube/v3/channels");
+  url.search = new URLSearchParams({ part: "snippet", mine: "true", maxResults: "1" });
+  const response = await fetch(url, {
+    headers: { Authorization: `Bearer ${accessToken}` },
+    signal,
+  });
+  if (!response.ok) {
+    let detail = "";
+    try {
+      const payload = await response.json();
+      detail = payload?.error?.message || "";
+    } catch { /* Keep the stable user-facing fallback. */ }
+    throw new Error(
+      detail
+        ? `YouTube rechazó la verificación: ${detail}`
+        : "YouTube no pudo verificar el acceso. Comprobá que YouTube Data API esté habilitada."
+    );
+  }
+  const payload = await response.json();
+  return payload.items?.[0]?.snippet?.title || null;
+}
+
+function googleRequestSignal(parentSignal, timeoutMs = 30000) {
+  const signals = [AbortSignal.timeout(timeoutMs)];
+  if (parentSignal) signals.unshift(parentSignal);
+  return AbortSignal.any(signals);
+}
+
+async function getOfficialYouTubeToken() {
+  const store = youtubeTokenStore();
+  const token = await store.load();
+  if (!token) return null;
+  if (token.access_token && Number(token.expires_at || 0) > Date.now() + 2 * 60 * 1000) {
+    return token;
+  }
+  if (!token.refresh_token) {
+    throw new Error("La sesión de Google venció. Vuelve a conectar tu cuenta.");
+  }
+  const client = resolveGoogleClientConfig();
+  if (!client) {
+    throw new Error("Esta versión de Relay no incluye la configuración OAuth de Google.");
+  }
+  try {
+    const refreshed = await GoogleOAuth.refreshAccessToken({
+      clientId: client.clientId,
+      clientSecret: client.clientSecret,
+      refreshToken: token.refresh_token,
+      signal: googleRequestSignal(null),
+    });
+    const next = { ...token, ...refreshed };
+    await store.save(next);
+    return next;
+  } catch (error) {
+    throw new Error(`No pudimos renovar la sesión de Google: ${error.message}`);
+  }
+}
+
+async function youtubeProcessEnv() {
+  if (!youtubeTokenStore().exists()) return {};
+  const token = await getOfficialYouTubeToken();
+  return token ? { RELAY_YOUTUBE_ACCESS_TOKEN: token.access_token } : {};
 }
 
 let mainWindow = null;
@@ -121,7 +212,7 @@ function createWindow() {
     if (url !== mainWindow.webContents.getURL()) event.preventDefault();
   });
 
-  // Modo captura para QA: --shot [archivo.png] [--route tt]
+  // Modo captura para QA: --shot [archivo.png] [--route tt] [--yt-modal] [--yt-attempt]
   if (QA_ENABLED && process.argv.includes("--shot")) {
     mainWindow.webContents.once("did-finish-load", () => {
       setTimeout(async () => {
@@ -132,6 +223,16 @@ function createWindow() {
             await mainWindow.webContents.executeJavaScript(
               `selectRoute(${JSON.stringify(process.argv[routeIdx + 1])}); true;`
             );
+          }
+          if (process.argv.includes("--yt-modal")) {
+            await mainWindow.webContents.executeJavaScript("openYtSetupModal(); true;");
+            await new Promise((resolve) => setTimeout(resolve, 400));
+            if (process.argv.includes("--yt-attempt")) {
+              await mainWindow.webContents.executeJavaScript(
+                'document.getElementById("btnYtOAuthStart").click(); true;'
+              );
+              await new Promise((resolve) => setTimeout(resolve, 500));
+            }
           }
           const img = await mainWindow.webContents.capturePage();
           const dest = path.resolve(
@@ -150,7 +251,10 @@ function createWindow() {
 }
 
 /* ---------- Utilidades ---------- */
-function runPython(args, { onLine, cwd = PROJECT_ROOT, timeoutMs = 0 } = {}) {
+function runPython(
+  args,
+  { onLine, cwd = PROJECT_ROOT, timeoutMs = 0, extraEnv = {} } = {}
+) {
   return new Promise((resolve) => {
     const child = spawn(PYTHON, args, {
       cwd,
@@ -165,6 +269,7 @@ function runPython(args, { onLine, cwd = PROJECT_ROOT, timeoutMs = 0 } = {}) {
         // que TODO fluya en vivo (los SUMMARY ya van a stderr).
         PYTHONUNBUFFERED: "1",
         RELAY_SESSION_DIR: sessionDir(),
+        ...extraEnv,
       },
     });
     activeChild = child;
@@ -260,10 +365,17 @@ const PLAYLIST_RE = /^\s*(★| )\s+(\S+)\s+(\d+)\s+tracks?\s+(.+)$/;
 
 ipcMain.handle("list:ytmusic", async () => {
   if (activeChild) return { ok: false, error: "Ya hay un proceso en curso" };
+  let extraEnv = {};
+  try {
+    extraEnv = await youtubeProcessEnv();
+  } catch (error) {
+    return { ok: false, error: error?.message || String(error) };
+  }
   const lines = [];
   const result = await runPython(["-m", "spotify_to_tidal", "--ytmusic-list"], {
     timeoutMs: 3 * 60 * 1000,
     onLine: (line) => lines.push(line),
+    extraEnv,
   });
   if (!result.ok) {
     // El mensaje real del CLI (stderr) llega dentro de `lines`; usarlo como detalle.
@@ -419,9 +531,8 @@ function envSnapshot() {
       );
     } catch { spotifyOk = false; }
   }
-  // G3/UI-4: "Conectado" debe reflejar el archivo que el sync realmente va
-  // a resolver (ytmusic.headers_file, default .ytmusic_headers.json) y, para
-  // oauth.json, que client_id/client_secret existan en config.yml.
+  // La sesión oficial vive cifrada en userData. Los archivos de ytmusicapi se
+  // conservan como compatibilidad avanzada, nunca como requisito principal.
   const yt = cfg.ytmusic || {};
   const rawHeaders = yt.headers_file;
   const ytHeaders = typeof rawHeaders === "string" && rawHeaders.trim()
@@ -436,9 +547,10 @@ function envSnapshot() {
   // y detecta OAuth por el basename (auth.py: "oauth.json" in path.name).
   const ytPath = path.isAbsolute(ytHeaders) ? ytHeaders : path.join(PROJECT_ROOT, ytHeaders);
   const ytIsOAuth = path.basename(ytHeaders).includes("oauth.json");
-  let ytOk = false;
-  try { ytOk = fs.statSync(ytPath).isFile() && (!ytIsOAuth || ytCreds); }
-  catch { ytOk = false; }
+  let legacyYtOk = false;
+  try { legacyYtOk = fs.statSync(ytPath).isFile() && (!ytIsOAuth || ytCreds); }
+  catch { legacyYtOk = false; }
+  const officialYtOk = youtubeTokenStore().exists();
 
   let dirEntries = [];
   try {
@@ -463,14 +575,31 @@ function envSnapshot() {
     tidalSource: sessions.tidalSource,
     tidalTarget: sessions.tidalTarget,
     tidalSession: sessions.tidalSession,
-    ytmusicOk: ytOk,
+    ytmusicOk: officialYtOk || legacyYtOk,
+    ytmusicMode: officialYtOk ? "official" : legacyYtOk ? "legacy" : null,
+    ytmusicOAuthConfigured: Boolean(resolveGoogleClientConfig()),
     projectRoot: PROJECT_ROOT,
     notFoundFile: latestNotFoundFile(PROJECT_ROOT),
   };
 }
 
+async function rendererEnvSnapshot() {
+  const snapshot = envSnapshot();
+  if (snapshot.ytmusicMode !== "official") return snapshot;
+  try {
+    const token = await getOfficialYouTubeToken();
+    if (!token?.access_token) throw new Error("La credencial no contiene un token de acceso.");
+  } catch (error) {
+    snapshot.ytmusicOk = false;
+    snapshot.ytmusicMode = null;
+    snapshot.ytmusicNeedsReconnect = true;
+    snapshot.ytmusicError = error?.message || String(error);
+  }
+  return snapshot;
+}
+
 /* ---------- IPC: entorno ---------- */
-ipcMain.handle("env:check", () => envSnapshot());
+ipcMain.handle("env:check", () => rendererEnvSnapshot());
 
 /* Diagnóstico de claves (sin valores) para depurar el parser */
 function configKeys() {
@@ -496,31 +625,8 @@ ipcMain.handle("auth:start", async (event, service, options) => {
     // D7: cada cuenta de la copia usa su propio archivo de sesión
     // (.session_source.yml / .session_target.yml); sin cuenta -> .session.yml
     tidal: ["-c", TidalCopy.tidalAuthSnippet(options && options.account)],
-    ytmusic: ["-m", "spotify_to_tidal", "--ytmusic-oauth"],
   };
   if (!snippets[service]) return { ok: false, error: "Servicio desconocido" };
-
-  if (service === "ytmusic") {
-    // G2: validar credenciales ANTES de spawnear. Sin ellas el CLI haría
-    // input()/getpass() sobre un pipe abierto y colgaría 5 minutos.
-    let yt = {};
-    try {
-      const cfgPath = path.join(PROJECT_ROOT, "config.yml");
-      if (fs.existsSync(cfgPath)) {
-        yt = parseConfigYml(fs.readFileSync(cfgPath, "utf8")).ytmusic || {};
-      }
-    } catch { yt = {}; }
-    const cid = typeof yt.client_id === "string" ? yt.client_id.trim() : "";
-    const csec = typeof yt.client_secret === "string" ? yt.client_secret.trim() : "";
-    if (!cid || !csec || cid === "your_client_id" || csec === "your_client_secret") {
-      return {
-        ok: false,
-        error:
-          "Falta client_id/client_secret en config.yml (sección ytmusic). " +
-          "Añade ambos valores al bloque ytmusic y reintenta.",
-      };
-    }
-  }
 
   let lastLine = null;
   const result = await runPython(snippets[service], {
@@ -531,12 +637,6 @@ ipcMain.handle("auth:start", async (event, service, options) => {
       sendToRenderer(event, "auth:line", line);
     },
   });
-  if (result.ok && service === "ytmusic") {
-    // --ytmusic-oauth crea oauth.json; confirmar su existencia
-    const ok = fs.existsSync(path.join(PROJECT_ROOT, "oauth.json")) ||
-      fs.existsSync(path.join(PROJECT_ROOT, ".ytmusic_headers.json"));
-    return { ok, error: ok ? null : "OAuth terminado pero no se encontró oauth.json" };
-  }
   return result.ok
     ? { ok: true, error: null }
     : {
@@ -546,13 +646,159 @@ ipcMain.handle("auth:start", async (event, service, options) => {
       };
 });
 
+/* ---------- IPC: Google OAuth Desktop para YouTube ----------
+   Navegador del sistema + Authorization Code/PKCE + callback loopback.
+   Google nunca se carga dentro de un BrowserWindow y el renderer no recibe
+   tokens ni credenciales del publicador. */
+ipcMain.handle("ytmusic:oauth-start", async () => {
+  if (activeChild) return { ok: false, error: "Ya hay un proceso en curso" };
+  if (youtubeOAuthAbort) return { ok: false, error: "Ya hay una conexión de Google en curso" };
+  const client = resolveGoogleClientConfig();
+  if (!client) {
+    return {
+      ok: false,
+      code: "oauth_not_configured",
+      error:
+        "Esta instalación todavía no tiene habilitada la conexión con Google. " +
+        "Usá la conexión manual o contactá al soporte de Relay.",
+      developerDetail: "Falta google-oauth-client.json en los recursos de la aplicación.",
+    };
+  }
+
+  const controller = new AbortController();
+  youtubeOAuthAbort = controller;
+  try {
+    const store = youtubeTokenStore();
+    const previous = await store.load().catch(() => null);
+    const token = await GoogleOAuth.startDesktopAuthorization({
+      clientId: client.clientId,
+      clientSecret: client.clientSecret,
+      openExternal: (url) => shell.openExternal(url),
+      signal: controller.signal,
+    });
+    const durable = {
+      ...token,
+      provider: "youtube-data-api",
+    };
+    if (!durable.refresh_token) {
+      throw new Error("Google no devolvió una sesión renovable. Inténtalo otra vez.");
+    }
+    durable.account_label = await fetchYouTubeAccountLabel(durable.access_token, {
+      signal: googleRequestSignal(controller.signal),
+    });
+    if (controller.signal.aborted) throw controller.signal.reason;
+    await store.save(durable);
+    if (controller.signal.aborted) {
+      if (previous) await store.save(previous);
+      else await store.remove();
+      throw controller.signal.reason;
+    }
+    return {
+      ok: true,
+      label: durable.account_label || "Cuenta de Google",
+      mode: "official",
+    };
+  } catch (error) {
+    if (error && error.name === "AbortError") return { ok: false, cancelled: true };
+    return { ok: false, error: error?.message || String(error) };
+  } finally {
+    youtubeOAuthAbort = null;
+  }
+});
+
+ipcMain.handle("ytmusic:oauth-cancel", () => {
+  if (!youtubeOAuthAbort) return { ok: false };
+  youtubeOAuthAbort.abort();
+  return { ok: true };
+});
+
+/* ---------- IPC: setup de YouTube Music por headers del navegador ----------
+   Método de respaldo (G4): sin credenciales de Google Cloud.
+   El usuario pega los request headers de music.youtube.com copiados desde
+   DevTools; el backend los valida y escribe el headers_file de config.yml. */
+ipcMain.handle("ytmusic:setup", async (_event, headersRaw) => {
+  if (activeChild) return { ok: false, error: "Ya hay un proceso en curso" };
+  if (typeof headersRaw !== "string" || !headersRaw.trim()) {
+    return { ok: false, error: "Pegá el bloque de request headers para continuar." };
+  }
+  // Sanity check rápido (sin spawn): el bloque debe incluir la Cookie de la
+  // sesión; si no, no son los request headers de una sesión logueada.
+  // X-Goog-AuthUser no se exige: algunos navegadores (p. ej. Firefox) no lo
+  // envían, y ytmusicapi solo requiere que el header exista -> se agrega 0.
+  if (!headersRaw.toLowerCase().includes("cookie:")) {
+    return {
+      ok: false,
+      error:
+        "El bloque pegado no parece incluir la Cookie de la sesión. " +
+        "Revisá los pasos: deben ser los request headers completos de music.youtube.com.",
+    };
+  }
+  if (!headersRaw.toLowerCase().includes("x-goog-authuser")) {
+    headersRaw = headersRaw.trimEnd() + "\nX-Goog-AuthUser: 0";
+  }
+  const headersPath = path.join(sessionDir(), "ytmusic-headers.txt");
+  try {
+    fs.mkdirSync(sessionDir(), { recursive: true });
+    fs.writeFileSync(headersPath, headersRaw, "utf8");
+  } catch (e) {
+    return { ok: false, error: `No se pudo guardar el bloque: ${e.message}` };
+  }
+
+  let authOk = false;
+  let lastLine = null;
+  const result = await runPython(
+    [
+      "-m", "spotify_to_tidal.scripts.ytmusic_browser_setup",
+      "--headers-in", headersPath,
+      "--config", path.join(PROJECT_ROOT, "config.yml"),
+    ],
+    {
+      timeoutMs: 60000,
+      onLine: (line) => {
+        if (line.includes("AUTH_OK") && line.includes("ytmusic")) {
+          authOk = true;
+          return;
+        }
+        lastLine = line;
+      },
+    }
+  );
+  if (result.ok && authOk) return { ok: true };
+  return {
+    ok: false,
+    error: result.error
+      ? result.error
+      : `No se pudo verificar la sesión de YouTube Music (código ${result.code})`,
+    detail: lastLine,
+  };
+});
+
+/* ---------- IPC: abrir enlaces externos ----------
+   Solo permite abrir music.youtube.com (el botón del modal de conexión
+   YT); cualquier otra URL se rechaza sin abrir nada. */
+ipcMain.handle("shell:openExternal", async (_event, url) => {
+  let target;
+  try { target = new URL(url); } catch { return { ok: false }; }
+  if (target.protocol !== "https:" || target.hostname !== "music.youtube.com") {
+    return { ok: false };
+  }
+  try {
+    await shell.openExternal(target.toString());
+    return { ok: true };
+  } catch {
+    return { ok: false };
+  }
+});
+
 /* ---------- IPC: cierre de sesión por servicio ----------
    Borra los archivos de sesión/oauth de una cuenta. Nunca toca
    config.yml (las credenciales de la app de desarrollador se
    conservan; solo se pierde la sesión autorizada). */
-ipcMain.handle("auth:logout", (event, service, options) => {
+ipcMain.handle("auth:logout", async (event, service, options) => {
   const account = options && options.account;
   let files = [];
+  let officialRemoved = false;
+  let revokeWarning = null;
   if (service === "spotify") {
     // spotipy cachea el token en .cache-<usuario>; el .cache.db de
     // match-failures empieza por ".cache." (sin guion) y no se toca.
@@ -570,6 +816,22 @@ ipcMain.handle("auth:logout", (event, service, options) => {
     const name = TidalCopy.sessionFileForAccount(account);
     files = [path.join(PROJECT_ROOT, name), path.join(sessionDir(), name)];
   } else if (service === "ytmusic") {
+    if (youtubeOAuthAbort) youtubeOAuthAbort.abort();
+    const store = youtubeTokenStore();
+    if (store.exists()) {
+      const token = await store.load().catch(() => null);
+      if (token) {
+        try {
+          await GoogleOAuth.revokeToken(token.refresh_token || token.access_token, {
+            signal: googleRequestSignal(null, 15000),
+          });
+        } catch (error) {
+          revokeWarning = error?.message || String(error);
+        }
+      }
+      await store.remove();
+      officialRemoved = true;
+    }
     // G3 fix: logout también debe borrar el headers_file resuelto por
     // config.yml (puede ser custom), no solo los dos nombres fijos.
     const cfgPath = path.join(PROJECT_ROOT, "config.yml");
@@ -611,6 +873,7 @@ ipcMain.handle("auth:logout", (event, service, options) => {
   }
 
   const removed = [];
+  if (officialRemoved) removed.push("Sesión de Google cifrada");
   for (const f of files) {
     const full = path.isAbsolute(f) ? f : path.join(PROJECT_ROOT, f);
     try {
@@ -622,7 +885,7 @@ ipcMain.handle("auth:logout", (event, service, options) => {
       return { ok: false, error: `No se pudo borrar ${f}: ${e.message}`, removed };
     }
   }
-  return { ok: true, removed };
+  return { ok: true, removed, warning: revokeWarning };
 });
 
 /* ---------- IPC: sincronización real ---------- */
@@ -652,6 +915,7 @@ ipcMain.handle("sync:start", async (event, req) => {
   if (activeChild) return { ok: false, error: "Ya hay un proceso en curso" };
 
   const jobs = [];
+  let childEnv = {};
   if (route === "st") {
     if (options.mode === "reimport") {
       // F1a: reimport de "songs not found" — re-ejecuta las búsquedas
@@ -734,7 +998,26 @@ ipcMain.handle("sync:start", async (event, req) => {
   let lastSummary = null;
   for (const [i, args] of jobs.entries()) {
     if (jobs.length > 1) sendToRenderer(event, "sync:line", `[${i + 1}/${jobs.length}]`);
+    let jobEnv = childEnv;
+    if (route === "yt") {
+      try {
+        // A batch can run for hours. Refresh between playlists instead of
+        // reusing the access token captured before the first job.
+        jobEnv = await youtubeProcessEnv();
+      } catch (error) {
+        const message = error?.message || String(error);
+        sendToRenderer(event, "sync:exit", {
+          ok: false,
+          code: -1,
+          error: message,
+          summary: lastSummary,
+          elapsed: elapsedSeconds(),
+        });
+        return { ok: false, error: message };
+      }
+    }
     const result = await runPython(args, {
+      extraEnv: jobEnv,
       onLine: (line) => {
         const summary = parseSummaryLine(line);
         if (summary) lastSummary = summary;
@@ -801,14 +1084,14 @@ ipcMain.on("win:maximize", () => {
 ipcMain.on("win:close", () => mainWindow?.close());
 
 /* ---------- Arranque ---------- */
-app.whenReady().then(() => {
+app.whenReady().then(async () => {
   // Sesión efímera: limpia restos de una corrida anterior y recrea el dir.
   fs.rmSync(sessionDir(), { recursive: true, force: true });
   fs.mkdirSync(sessionDir(), { recursive: true });
 
   // Modo diagnóstico: --env imprime el estado del entorno y sale
   if (QA_ENABLED && process.argv.includes("--env")) {
-    console.log(JSON.stringify({ ...envSnapshot(), configKeys: configKeys() }, null, 2));
+    console.log(JSON.stringify({ ...await rendererEnvSnapshot(), configKeys: configKeys() }, null, 2));
     app.exit(0);
     return;
   }

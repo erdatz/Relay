@@ -22,6 +22,17 @@ contextBridge.exposeInMainWorld("relay", {
     return () => ipcRenderer.removeListener("auth:line", h);
   },
 
+  // YouTube: OAuth Desktop oficial (el renderer nunca recibe tokens)
+  ytmusicOAuthStart: () => ipcRenderer.invoke("ytmusic:oauth-start"),
+  ytmusicOAuthCancel: () => ipcRenderer.invoke("ytmusic:oauth-cancel"),
+
+  // Compatibilidad avanzada por headers del navegador
+  ytmusicSetup: (headersRaw) => ipcRenderer.invoke("ytmusic:setup", headersRaw),
+
+
+  // Enlaces externos permitidos (solo music.youtube.com)
+  openExternal: (url) => ipcRenderer.invoke("shell:openExternal", url),
+
   // Sincronización
   syncStart: (req) => ipcRenderer.invoke("sync:start", req),
   syncCancel: () => ipcRenderer.invoke("sync:cancel"),
