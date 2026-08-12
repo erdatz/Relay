@@ -54,7 +54,9 @@ pub struct PlaylistItem {
     pub name: String,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub liked: Option<bool>,
-    #[serde(skip_serializing_if = "Option::is_none")]
+    // camelCase: mismo contrato que la salida del snapshot (tidal.rs) y
+    // que los items del DemoAdapter (isFavorites).
+    #[serde(rename = "isFavorites", skip_serializing_if = "Option::is_none")]
     pub is_favorites: Option<bool>,
 }
 
@@ -142,6 +144,9 @@ pub struct AuthOptions {
 }
 
 #[derive(Deserialize)]
+// camelCase: el contrato histórico del renderer (app.js de Electron y
+// SyncRequest.buildSyncOptions) envía playlistIds/playlistName/targetName.
+#[serde(rename_all = "camelCase")]
 pub struct SyncOptions {
     #[serde(default)]
     pub mode: Option<String>,
@@ -876,7 +881,8 @@ async fn sync_start_inner(app: AppHandle, state: &AppState, req: SyncRequest) ->
                     "spotify_to_tidal".to_string(),
                     vec!["--sync-favorites".to_string()],
                 ));
-            } else if mode.is_empty() {
+            } else if mode.is_empty() || mode == "all" {
+                // Sin modo o "all" (Todo): la biblioteca entera, default del CLI.
                 jobs.push(("spotify_to_tidal".to_string(), Vec::new()));
             } else {
                 // Fail closed: un modo desconocido no dispara el sync completo.
@@ -1334,5 +1340,37 @@ mod tests {
         let summary = parse_summary_line(r#"SUMMARY {"matched":5,"total":10}"#).unwrap();
         assert_eq!(summary["matched"], 5);
         assert!(parse_summary_line("una línea normal").is_none());
+    }
+
+    #[test]
+    fn sync_options_deserialize_camel_case_keys() {
+        // Contrato histórico del renderer: playlistIds/playlistName/targetName.
+        let req: SyncRequest = serde_json::from_str(
+            r#"{"route":"st","options":{"mode":"playlists","playlistIds":["a","b"],"playlistName":"X","targetName":"Y","uri":"spotify:playlist:1"}}"#,
+        )
+        .unwrap();
+        assert_eq!(req.route, "st");
+        assert_eq!(req.options.mode.as_deref(), Some("playlists"));
+        assert_eq!(
+            req.options.playlist_ids.as_deref(),
+            Some(&["a".to_string(), "b".to_string()][..])
+        );
+        assert_eq!(req.options.playlist_name.as_deref(), Some("X"));
+        assert_eq!(req.options.target_name.as_deref(), Some("Y"));
+        assert_eq!(req.options.uri.as_deref(), Some("spotify:playlist:1"));
+    }
+
+    #[test]
+    fn playlist_item_serializes_is_favorites_camel_case() {
+        // El renderer lee p.isFavorites (igual que el DemoAdapter).
+        let item = PlaylistItem {
+            id: "favorites".to_string(),
+            count: 5,
+            name: "Mis favoritos".to_string(),
+            liked: None,
+            is_favorites: Some(true),
+        };
+        let json = serde_json::to_string(&item).unwrap();
+        assert!(json.contains("\"isFavorites\":true"), "got {json}");
     }
 }
