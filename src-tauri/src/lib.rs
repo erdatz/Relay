@@ -177,7 +177,7 @@ pub fn run() {
                 tauri::WebviewUrl::App("index.html".into()),
             )
             .title("Relay")
-            .inner_size(1180.0, 880.0)
+            .inner_size(980.0, 700.0)
             .min_inner_size(980.0, 700.0)
             .resizable(true)
             .center()

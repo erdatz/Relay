@@ -20,7 +20,7 @@ Local y privado — confirmado por el usuario como la promesa central. Toda la s
 
 ## Operating Context
 
-- App de escritorio Tauri v2 (ventana ~1180×880, mínimo 980×700, shell Rust en `src-tauri/`) que envuelve el CLI Python; el CLI sigue disponible por terminal para uso avanzado (scripts `spotify_to_tidal` y `spotify_to_tidal_reimport`).
+- App de escritorio Tauri v2 (ventana inicial y mínima 980×700, sin máximo — resizable hasta pantalla completa; shell Rust en `src-tauri/`) que envuelve el CLI Python; el CLI sigue disponible por terminal para uso avanzado (scripts `spotify_to_tidal` y `spotify_to_tidal_reimport`).
 - El usuario tiene cuentas reales: Spotify (requiere app de desarrollador con `client_id`/`client_secret` en `config.yml`), Tidal y/o YouTube Music.
 - Flujo guiado de 4 pasos: Conectar → Seleccionar → Sincronizar → Resultados, con estados de conexión por servicio visibles desde el inicio.
 - Los flujos de autenticación abren el navegador del usuario (OAuth de Spotify, `tidalapi`, OAuth de YouTube Music).

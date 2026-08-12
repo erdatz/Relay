@@ -1506,3 +1506,58 @@ button {
   .review-list > div { align-items: flex-start; flex-direction: column; gap: 4px; }
   .review-list dd { text-align: left; }
 }
+
+/* ============================================================
+   Responsive de ventana (R1): 980×700 → pantalla completa.
+   La ventana ES el viewport (sin marco, min 980×700, sin máximo):
+   en vez de columnas fijas de 720px que dejan la mitad de la
+   pantalla vacía, los contenedores crecen con clamp() fluido y
+   quedan centrados. Fundamento y fuentes: docs/responsive-ui.md.
+   ============================================================ */
+
+/* Contenedor principal: padding fluido con el ancho de la ventana */
+.screen { padding: clamp(24px, 3.2vw, 44px) clamp(20px, 4vw, 52px); }
+
+/* Cabeceras: título fluido, párrafos con longitud de línea legible.
+   El contenedor comparte la columna de contenido (mismo clamp) para
+   que el título alinee con las secciones centradas. */
+.screen__head { max-width: clamp(720px, 80vw, 1080px); margin-inline: auto; }
+.screen__head h1 { font-size: clamp(26px, 1vw + 17px, 34px); }
+
+/* Columnas de contenido: crecen con la ventana hasta un tope legible
+   (80vw ≈ 980px en la ventana mínima, 1080px de tope en pantallas
+   grandes) y quedan centradas. */
+.connect-section,
+.connect-grid,
+.select-tools,
+.selection-summary,
+.name-block,
+.tt-source-block,
+.tt-target-block,
+.share-favorites,
+.mode-block {
+  max-width: clamp(720px, 80vw, 1080px);
+  margin-inline: auto;
+}
+
+/* El grid de conexión (tarjeta → flecha → tarjeta) crece menos que el
+   resto: tarjetas de proveedor demasiado anchas se ven estiradas. */
+.connect-grid { max-width: clamp(720px, 74vw, 900px); }
+
+/* Selector de rutas: 3 tarjetas que aprovechan el ancho disponible,
+   alineado con el resto de las columnas de contenido (mismo clamp). */
+.route-select { max-width: clamp(720px, 80vw, 1080px); margin-inline: auto; }
+
+/* Sync: el anillo crece levemente; el bloque sigue centrado */
+.sync-stage { max-width: clamp(520px, 60vw, 720px); }
+.ring { width: clamp(160px, 18vw, 200px); height: clamp(160px, 18vw, 200px); }
+
+/* Resultados: hero y estadísticas fluidos y centrados */
+.result-hero__big { font-size: clamp(44px, 2.1vw + 23px, 64px); }
+.result-hero--compact .result-hero__big { font-size: clamp(34px, 1.4vw + 20px, 44px); }
+.result-grid { max-width: clamp(720px, 80vw, 1080px); }
+.missing { max-width: clamp(720px, 80vw, 1080px); }
+
+/* Dock y titlebar: padding fluido */
+.dock { padding: 16px clamp(20px, 3.4vw, 40px); gap: clamp(12px, 2vw, 24px); }
+.titlebar { padding: 0 clamp(12px, 2.2vw, 24px) 0 clamp(16px, 2.6vw, 32px); }
