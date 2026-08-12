@@ -1,23 +1,29 @@
 /* ============================================================
-   Relay - relay-adapter.js (reemplazo de electron/preload.js)
-   Expone window.relay con la MISMA API que el preload de Electron,
-   pero sobre el puente de Tauri v2 (window.__TAURI__).
-   El renderer detecta el shell real con window.relay; sin él,
-   corre el modo demo del prototipo web.
+   Relay - relay-adapter.js
+   Adaptador real del shell Tauri v2: expone la MISMA API que el
+   preload de Electron, pero sobre el puente Tauri
+   (window.__TAURI__). Es una implementación del seam "Adapter de
+   Relay" (la otra es demo-adapter.js).
+
+   En el navegador, si hay shell Tauri, deja la instancia en
+   window.relay (el renderer lo detecta para elegir adapter);
+   sin shell no expone nada y corre el modo demo.
+   En Node (vitest) exporta la factory con el puente inyectado.
    ============================================================ */
 
 "use strict";
 
-(function () {
-  const T = window.__TAURI__;
-  if (!T || !T.core) return; // sin shell Tauri: modo demo
-
-  const { invoke } = T.core;
-  const { listen } = T.event;
-  const { getCurrentWindow } = T.window;
-
+(function (root, factory) {
+  if (typeof module === "object" && module.exports) {
+    module.exports = factory();
+  } else {
+    const T = window.__TAURI__;
+    if (!T || !T.core) return; // sin shell Tauri: modo demo
+    root.relay = factory().createRelayAdapter(T);
+  }
+})(typeof self !== "undefined" ? self : this, function () {
   // Suscripción con devolución del unsubscribe (igual contrato que el preload).
-  function onEvent(channel, cb) {
+  function onEvent(listen, channel, cb) {
     let unlisten = null;
     let cancelled = false;
     listen(channel, (event) => {
@@ -32,43 +38,54 @@
     };
   }
 
-  window.relay = {
-    // Entorno
-    envCheck: () => invoke("env_check"),
+  /* Factory: recibe el puente Tauri inyectado (tests o shell real). */
+  function createRelayAdapter(T) {
+    const { invoke } = T.core;
+    const { listen } = T.event;
+    const { getCurrentWindow } = T.window;
 
-    // Autenticación
-    authStart: (service, options) => invoke("auth_start", { service, options }),
-    authLogout: (service, options) => invoke("auth_logout", { service, options }),
-    onAuthLine: (cb) => onEvent("auth:line", cb),
+    return {
+      mode: "real",
 
-    // YouTube: OAuth Desktop oficial (el renderer nunca recibe tokens)
-    ytmusicOAuthStart: () => invoke("ytmusic_oauth_start"),
-    ytmusicOAuthCancel: () => invoke("ytmusic_oauth_cancel"),
+      // Entorno
+      envCheck: () => invoke("env_check"),
 
-    // Compatibilidad avanzada por headers del navegador
-    ytmusicSetup: (headersRaw) => invoke("ytmusic_setup", { headersRaw }),
+      // Autenticación
+      authStart: (service, options) => invoke("auth_start", { service, options }),
+      authLogout: (service, options) => invoke("auth_logout", { service, options }),
+      onAuthLine: (cb) => onEvent(listen, "auth:line", cb),
 
-    // Enlaces externos permitidos (solo music.youtube.com)
-    openExternal: (url) => invoke("open_external", { url }),
+      // YouTube: OAuth Desktop oficial (el renderer nunca recibe tokens)
+      ytmusicOAuthStart: () => invoke("ytmusic_oauth_start"),
+      ytmusicOAuthCancel: () => invoke("ytmusic_oauth_cancel"),
 
-    // Sincronización
-    syncStart: (req) => invoke("sync_start", { req }),
-    syncCancel: () => invoke("sync_cancel"),
-    onSyncLine: (cb) => onEvent("sync:line", cb),
-    onSyncExit: (cb) => onEvent("sync:exit", cb),
+      // Compatibilidad avanzada por headers del navegador
+      ytmusicSetup: (headersRaw) => invoke("ytmusic_setup", { headersRaw }),
 
-    // Exportación
-    exportOpen: () => invoke("export_open"),
-    readNotFound: () => invoke("files_not_found"),
+      // Enlaces externos permitidos (solo music.youtube.com)
+      openExternal: (url) => invoke("open_external", { url }),
 
-    // Listado real de playlists
-    listYtmusic: () => invoke("list_ytmusic"),
-    listSpotify: () => invoke("list_spotify"),
-    listTidalPlaylists: (account) => invoke("list_tidal_playlists", { account }),
+      // Sincronización
+      syncStart: (req) => invoke("sync_start", { req }),
+      syncCancel: () => invoke("sync_cancel"),
+      onSyncLine: (cb) => onEvent(listen, "sync:line", cb),
+      onSyncExit: (cb) => onEvent(listen, "sync:exit", cb),
 
-    // Ventana
-    winMinimize: () => getCurrentWindow().minimize(),
-    winMaximize: () => getCurrentWindow().toggleMaximize(),
-    winClose: () => getCurrentWindow().close(),
-  };
-})();
+      // Exportación
+      exportOpen: () => invoke("export_open"),
+      readNotFound: () => invoke("files_not_found"),
+
+      // Listado real de playlists
+      listYtmusic: () => invoke("list_ytmusic"),
+      listSpotify: () => invoke("list_spotify"),
+      listTidalPlaylists: (account) => invoke("list_tidal_playlists", { account }),
+
+      // Ventana
+      winMinimize: () => getCurrentWindow().minimize(),
+      winMaximize: () => getCurrentWindow().toggleMaximize(),
+      winClose: () => getCurrentWindow().close(),
+    };
+  }
+
+  return { createRelayAdapter };
+});

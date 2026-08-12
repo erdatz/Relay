@@ -181,6 +181,15 @@
     return "ok";
   }
 
+  /* Estado de la pantalla de resultados a partir del SUMMARY y del
+     exit del CLI: la cancelación manda, luego el fallo, luego las
+     incidencias (no encontradas > 0). */
+  function deriveResultsStatus({ lastStatus, statsStatus, exitOk, missing }) {
+    if (lastStatus === "cancelled") return "cancelled";
+    if (statsStatus === "error" || exitOk === false) return "failed";
+    return missing > 0 ? "completed-with-issues" : "completed";
+  }
+
   return {
     parseSummaryLine,
     createStats,
@@ -188,5 +197,6 @@
     applySummary,
     progressPct,
     resolveExitStatus,
+    deriveResultsStatus,
   };
 });

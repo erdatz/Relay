@@ -1,0 +1,255 @@
+/* ============================================================
+   Relay - modals.js
+   Diálogos: review (resumen antes de sincronizar) y setup de
+   YouTube Music (OAuth Desktop + cookie manual). Incluye las
+   trampas de foco Tab (a11y) — antes duplicadas verbatim en los
+   dos paneles, ahora un único helper compartido.
+   ============================================================ */
+
+"use strict";
+
+/* ---------- Review ---------- */
+
+function openReview() {
+  if (state.syncStarting || !reviewScopeReady()) return;
+  const summary = Selection.selectionScope({
+    route: state.route,
+    real: REAL,
+    stMode: state.stMode,
+    selected: state.selected,
+    ttSource: state.ttSource,
+    ttSourcePlaylists: state.ttSourcePlaylists,
+    favoritesSentinel: TT_SOURCE_FAVORITES,
+    demoData: DemoData,
+    demoFavorites: DemoData.TIDAL_FAVORITES,
+  });
+  const route = ROUTES[state.route];
+  $("reviewRoute").textContent = route.label;
+  $("reviewOrigin").textContent = state.route === "tt" ? "Cuenta origen de Tidal" : state.route === "yt" ? "YouTube Music" : "Spotify";
+  $("reviewDestination").textContent = "Cuenta Tidal destino";
+  $("reviewPlaylists").textContent = Selection.scopeLabel(summary);
+  $("reviewSongs").textContent = summary.songs ? `${summary.songs.toLocaleString("es-ES")} canciones` : "Se calculará durante la sincronización";
+  $("reviewTargetRow").hidden = state.route !== "tt";
+  $("reviewTarget").textContent = Selection.ttTargetLabel({
+    real: REAL,
+    ttTargetMode: state.ttTargetMode,
+    ttTargetName: state.ttTargetName,
+    playlistName: state.playlistName,
+  });
+  $("reviewBackdrop").hidden = false;
+  $("reviewPanel").hidden = false;
+  $("reviewPanel").setAttribute("tabindex", "-1");
+  $("reviewPanel").focus();
+  state.reviewOpen = true;
+}
+
+function closeReview() {
+  $("reviewPanel").hidden = true;
+  $("reviewBackdrop").hidden = true;
+  state.reviewOpen = false;
+  $("btnNext").focus();
+}
+
+function confirmReview() {
+  if (state.syncStarting || !state.reviewOpen || !reviewScopeReady()) return;
+  state.syncStarting = true;
+  closeReview();
+  goTo(3);
+  startSync();
+  state.syncStarting = false;
+}
+
+$("btnReviewCancel").addEventListener("click", closeReview);
+$("btnReviewBack").addEventListener("click", closeReview);
+$("btnReviewConfirm").addEventListener("click", confirmReview);
+$("reviewBackdrop").addEventListener("click", closeReview);
+$("reviewPanel").addEventListener("keydown", (event) => {
+  if (event.key === "Escape") {
+    closeReview();
+    return;
+  }
+  trapTabFocus($("reviewPanel"), event);
+});
+
+/* ---------- Conexión YouTube Music ----------
+   Flujo principal: OAuth de escritorio en el navegador del sistema. La
+   cookie manual queda disponible como compatibilidad avanzada. */
+let ytSetupBusy = false;
+let ytOAuthBusy = false;
+
+function openYtSetupModal() {
+  const panel = $("ytSetupPanel");
+  $("ytCookieInput").value = "";
+  $("btnYtSetupSave").disabled = true;
+  $("ytAdvanced").open = false;
+  setYtOAuthBusy(false);
+  setYtSetupStatus("");
+  $("ytSetupBackdrop").hidden = false;
+  panel.hidden = false;
+  panel.setAttribute("tabindex", "-1");
+  panel.focus();
+}
+
+function closeYtSetupModal() {
+  if (ytOAuthBusy && REAL) adapter.ytmusicOAuthCancel().catch(() => {});
+  ytOAuthBusy = false;
+  $("ytSetupPanel").hidden = true;
+  $("ytSetupBackdrop").hidden = true;
+  $("btnConnectYouTube").focus();
+}
+
+function setYtSetupStatus(msg, kind) {
+  const st = $("ytSetupStatus");
+  const wrap = $("ytSetupStatusWrap");
+  st.textContent = msg;
+  wrap.hidden = !msg;
+  if (msg) wrap.dataset.kind = kind || "neutral";
+  else delete wrap.dataset.kind;
+}
+
+function setYtOAuthBusy(busy) {
+  ytOAuthBusy = busy;
+  const button = $("btnYtOAuthStart");
+  button.disabled = busy;
+  button.textContent = busy ? "Esperando confirmación…" : "Continuar con Google";
+  $("btnYtOAuthCancel").hidden = !busy;
+  $("ytOAuthCard").dataset.busy = String(busy);
+}
+
+async function startYtOAuth() {
+  if (ytOAuthBusy) return;
+  setYtOAuthBusy(true);
+  setYtSetupStatus("Se abrió tu navegador. Elegí una cuenta y autorizá el acceso de solo lectura.", "busy");
+
+  let res;
+  try {
+    res = await adapter.ytmusicOAuthStart();
+  } catch (err) {
+    res = { ok: false, error: err && err.message ? err.message : String(err) };
+  }
+
+  if (res.ok) {
+    setYtSetupStatus("Cuenta conectada. Preparando tu biblioteca…", "ok");
+    try {
+      await refreshEnv();
+    } catch {
+      // El estado visible ya confirma la conexión.
+    }
+    applyEnvToConnect();
+    markConnected("ytmusic", res.label || "Conectado con Google");
+    $("dockHint").textContent = "";
+    setYtOAuthBusy(false);
+    setTimeout(closeYtSetupModal, REDUCED ? 0 : 320);
+    return;
+  }
+
+  setYtOAuthBusy(false);
+  if (res.cancelled) {
+    setYtSetupStatus("Conexión cancelada. No se guardó ningún acceso.");
+    return;
+  }
+  if (res.code === "oauth_not_configured") $("ytAdvanced").open = true;
+  setYtSetupStatus(res.error || "No se pudo completar la conexión con Google.", "error");
+}
+
+async function cancelYtOAuth() {
+  if (!ytOAuthBusy) return;
+  if (REAL) {
+    try { await adapter.ytmusicOAuthCancel(); } catch { /* El flujo también se cancela al cerrar. */ }
+  }
+  setYtOAuthBusy(false);
+  setYtSetupStatus("Conexión cancelada. No se guardó ningún acceso.");
+}
+
+async function saveYtSetup() {
+  if (ytSetupBusy) return;
+  const cookieValue = YtSetup.extractCookieValue($("ytCookieInput").value);
+  if (!cookieValue) return;
+  // Validación temprana sin Python: ytmusicapi exige __Secure-3PAPISID para
+  // recalcular el SAPISIDHASH (sapisid_from_cookie); sin él la sesión falla
+  // en el backend con un mensaje confuso.
+  if (!YtSetup.isYtAuthCookie(cookieValue)) {
+    setYtSetupStatus("Esa cookie no parece de una sesión autenticada de YouTube (falta __Secure-3PAPISID). Revisá que estés logueado en YouTube Music y copiá el valor de una petición a music.youtube.com/youtubei.", "error");
+    return;
+  }
+  // X-Goog-AuthUser va fijo en 0 (cuenta única; ytmusicapi solo exige que el
+  // header exista). El authorization se genera con el marcador SAPISIDHASH:
+  // ytmusicapi lo recalcula real en cada request (el valor no importa).
+  const block = YtSetup.buildYtCookieBlock(cookieValue);
+  ytSetupBusy = true;
+  const btn = $("btnYtSetupSave");
+  btn.disabled = true;
+  setYtSetupStatus("Guardando y verificando la conexión manual…", "busy");
+  let res;
+  try {
+    res = await adapter.ytmusicSetup(block);
+  } catch (err) {
+    res = { ok: false, error: (err && err.message) ? err.message : String(err) };
+  }
+  if (res.ok) {
+    try {
+      await refreshEnv();
+    } catch {
+      // El chequeo de entorno falló: dejar la UI en el estado actual.
+    }
+    applyEnvToConnect();
+    if (envState && envState.ytmusicOk) markConnected("ytmusic", "Conexión manual");
+    closeYtSetupModal();
+    $("dockHint").textContent = "";
+  } else {
+    const detail = res.detail ? ` ${res.detail}` : "";
+    setYtSetupStatus(
+      res.error ? `${res.error}${detail}` : "No se pudo verificar la conexión manual.",
+      "error"
+    );
+    btn.disabled = false;
+  }
+  ytSetupBusy = false;
+}
+
+$("ytCookieInput").addEventListener("input", (e) => {
+  $("btnYtSetupSave").disabled = !e.target.value.trim() || ytSetupBusy;
+});
+
+$("btnYtOAuthStart").addEventListener("click", startYtOAuth);
+$("btnYtOAuthCancel").addEventListener("click", cancelYtOAuth);
+$("btnYtSetupSave").addEventListener("click", saveYtSetup);
+$("btnYtSetupClose").addEventListener("click", closeYtSetupModal);
+$("ytSetupBackdrop").addEventListener("click", closeYtSetupModal);
+
+/* "Abrir YouTube Music": abre el navegador del sistema en music.youtube.com
+   (el handler shell:openExternal solo permite esa URL). */
+$("btnYtSetupOpen").addEventListener("click", () => {
+  if (REAL) {
+    adapter.openExternal("https://music.youtube.com");
+  } else {
+    window.open("https://music.youtube.com", "_blank");
+  }
+});
+$("ytSetupPanel").addEventListener("keydown", (event) => {
+  if (event.key === "Escape") {
+    closeYtSetupModal();
+    return;
+  }
+  trapTabFocus($("ytSetupPanel"), event);
+});
+
+/* ---------- Trampa de foco compartida ----------
+   Tab cicla dentro del diálogo (a11y). Antes este bloque estaba
+   duplicado verbatim en reviewPanel y ytSetupPanel. */
+function trapTabFocus(panel, event) {
+  if (event.key !== "Tab") return;
+  const focusables = panel.querySelectorAll(
+    "button, [href], input, select, textarea, [tabindex]:not([tabindex='-1'])"
+  );
+  if (!focusables.length) return;
+  const first = focusables[0];
+  const last = focusables[focusables.length - 1];
+  if (event.shiftKey && document.activeElement === first) {
+    event.preventDefault();
+    last.focus();
+  } else if (!event.shiftKey && document.activeElement === last) {
+    event.preventDefault();
+    first.focus();
+  }
+}
