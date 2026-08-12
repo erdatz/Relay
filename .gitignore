@@ -39,6 +39,12 @@ venv/
 .pytest_cache/
 graphify-out/
 
+# Local agent config (personal, machine-specific)
+.claude/
+# Copia antigua de skills (la activa vive en .agents/, que SÍ se trackea:
+# codifica las convenciones del proyecto para agentes y devs)
+agent/
+
 # Type checking / IDEs
 .mypy_cache/
 .dmypy.json
