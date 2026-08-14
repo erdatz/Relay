@@ -71,7 +71,8 @@ def run_full_flow(browser, vp):
           and page.locator("#btnNext").is_disabled())
     check(f"1d[{tag}] hint inicial", "Conecta las cuentas" in page.locator("#dockHint").inner_text())
     check(f"1e[{tag}] ruta st seleccionada",
-          page.locator('.route-tile.is-selected[data-route="st"]').count() == 1)
+          page.locator('.service-option.is-selected[data-picker-option="source"][data-service="spotify"]').count() == 1
+          and page.locator('.service-option.is-selected[data-picker-option="target"][data-service="tidal"]').count() == 1)
     check(f"1f[{tag}] tarjetas st", page.locator("#cardSpotify").is_visible()
           and page.locator("#cardYouTube").is_hidden()
           and page.locator("#cardTidal").is_visible()
@@ -130,7 +131,9 @@ def run_full_flow(browser, vp):
 def run_routes(browser, vp):
     tag = f"{vp[0]}×{vp[1]}"
     page = fresh_page(browser, vp)
-    page.click('.route-tile[data-route="yt"]')
+
+    # st → yt: cambiar el ORIGEN a YouTube Music (destino sigue Tidal).
+    page.click('.service-option[data-picker-option="source"][data-service="ytmusic"]')
     check(f"2a[{tag}] ruta yt", page.locator("#cardYouTube").is_visible()
           and page.locator("#cardSpotify").is_hidden()
           and "YouTube Music" in page.locator("#connectSub").inner_text())
@@ -142,13 +145,43 @@ def run_routes(browser, vp):
           page.locator("#btnConnectYouTube").inner_text() == "Conectar de nuevo"
           and page.locator("#stateYouTube").get_attribute("data-state") == "on")
 
-    page.click('.route-tile[data-route="tt"]')
+    # yt → tt: origen Tidal + destino Tidal (dos cuentas).
+    page.click('.service-option[data-picker-option="source"][data-service="tidal"]')
     check(f"2d[{tag}] ruta tt", page.locator("#cardTidal").is_hidden()
           and page.locator("#cardTidalSource").is_visible()
           and page.locator("#cardTidalTarget").is_visible()
           and "origen" in page.locator("#connectSub").inner_text())
     check(f"2d2[{tag}] sin overflow (ruta tt)", no_h_overflow(page))
-    page.click('.route-tile[data-route="st"]')
+
+    # tt → ss: origen Spotify + destino Spotify (dos cuentas).
+    page.click('.service-option[data-picker-option="source"][data-service="spotify"]')
+    page.click('.service-option[data-picker-option="target"][data-service="spotify"]')
+    check(f"2d3[{tag}] ruta ss", page.locator("#cardSpotify").is_hidden()
+          and page.locator("#cardSpotifySource").is_visible()
+          and page.locator("#cardSpotifyTarget").is_visible()
+          and "origen" in page.locator("#connectSub").inner_text())
+
+    # ss → ty: origen Tidal + destino YouTube Music (cuentas únicas).
+    page.click('.service-option[data-picker-option="source"][data-service="tidal"]')
+    page.click('.service-option[data-picker-option="target"][data-service="ytmusic"]')
+    check(f"2d4[{tag}] ruta ty", page.locator("#cardTidal").is_visible()
+          and page.locator("#cardYouTube").is_visible()
+          and page.locator("#cardSpotifySource").is_hidden())
+
+    # ty → ys: primero destino Spotify, luego origen YouTube Music.
+    page.click('.service-option[data-picker-option="target"][data-service="spotify"]')
+    page.click('.service-option[data-picker-option="source"][data-service="ytmusic"]')
+    check(f"2d5[{tag}] ruta ys", page.locator("#cardYouTube").is_visible()
+          and page.locator("#cardSpotify").is_visible())
+
+    # Par inválido: con origen YouTube, el destino YouTube queda deshabilitado.
+    page.click('.service-option[data-picker-option="source"][data-service="ytmusic"]')
+    check(f"2d6[{tag}] ytmusic a ytmusic deshabilitado",
+          page.locator('.service-option[data-picker-option="target"][data-service="ytmusic"]').is_disabled())
+
+    # vuelta a st: origen Spotify + destino Tidal.
+    page.click('.service-option[data-picker-option="source"][data-service="spotify"]')
+    page.click('.service-option[data-picker-option="target"][data-service="tidal"]')
     check(f"2e[{tag}] vuelta a st", page.locator("#cardSpotify").is_visible()
           and page.locator("#cardTidalSource").is_hidden())
     page.close()

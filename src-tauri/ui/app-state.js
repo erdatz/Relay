@@ -15,7 +15,16 @@
 const state = {
   step: 1,
   route: "st",
-  connected: { spotify: false, ytmusic: false, tidal: false, tidalSource: false, tidalTarget: false },
+  connected: {
+    spotify: false,
+    ytmusic: false,
+    tidal: false,
+    tidalSource: false,
+    tidalTarget: false,
+    spotifySource: false,
+    spotifyTarget: false,
+  },
+  ytmusicMode: null, // "official" | "legacy" | null (conexión de YouTube)
   selected: new Set(),
   stMode: "all",
   ytMode: "sync", // F2a: "sync" | "analyze" (preview sin tocar Tidal)

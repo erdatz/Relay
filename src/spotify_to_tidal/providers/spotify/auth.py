@@ -12,7 +12,13 @@ __all__ = ["SPOTIFY_SCOPES", "SpotifyAuthError", "open_spotify_session"]
 
 log = logging.getLogger(__name__)
 
-SPOTIFY_SCOPES = "playlist-read-private, user-library-read"
+# Playlist scopes (read + write). The write scopes support the routes that
+# create/update destination playlists (Spotify → Spotify, Tidal/YT → Spotify).
+# Favorites of the destination account are never modified.
+SPOTIFY_SCOPES = (
+    "playlist-read-private, user-library-read, "
+    "playlist-modify-public, playlist-modify-private"
+)
 
 
 class SpotifyAuthError(RuntimeError):
@@ -23,14 +29,19 @@ class SpotifyAuthError(RuntimeError):
     """
 
 
-def open_spotify_session(config: dict) -> spotipy.Spotify:
+def open_spotify_session(config: dict, cache_file: str | None = None) -> spotipy.Spotify:
     """Build a logged-in :class:`spotipy.Spotify` client.
 
-    ``config`` is the ``spotify:`` section of ``config.yml``. Raises
+    ``config`` is the ``spotify:`` section of ``config.yml``. When
+    ``cache_file`` is given it overrides the default
+    ``.cache-<username>`` path — the per-account sessions (source /
+    target of the Spotify → Spotify route) use this. Raises
     :class:`SpotifyAuthError` on authentication failure — the callers
     (CLI commands / desktop shell) decide whether to exit.
     """
-    cache_path = resolve_session_path(f".cache-{config['username']}")
+    cache_path = resolve_session_path(
+        cache_file or f".cache-{config['username']}"
+    )
     credentials_manager = spotipy.SpotifyOAuth(
         username=config["username"],
         scope=SPOTIFY_SCOPES,

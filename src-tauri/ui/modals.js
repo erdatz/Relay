@@ -24,12 +24,19 @@ function openReview() {
     demoFavorites: DemoData.TIDAL_FAVORITES,
   });
   const route = ROUTES[state.route];
+  const SERVICE_LABELS = { spotify: "Spotify", ytmusic: "YouTube Music", tidal: "Tidal" };
+  const accountCopy = state.route === "tt" || state.route === "ss";
   $("reviewRoute").textContent = route.label;
-  $("reviewOrigin").textContent = state.route === "tt" ? "Cuenta origen de Tidal" : state.route === "yt" ? "YouTube Music" : "Spotify";
-  $("reviewDestination").textContent = "Cuenta Tidal destino";
+  $("reviewOrigin").textContent = accountCopy
+    ? `Cuenta origen de ${SERVICE_LABELS[route.source]}`
+    : SERVICE_LABELS[route.source];
+  $("reviewDestination").textContent = accountCopy
+    ? `Cuenta destino de ${SERVICE_LABELS[route.target]}`
+    : SERVICE_LABELS[route.target];
   $("reviewPlaylists").textContent = Selection.scopeLabel(summary);
   $("reviewSongs").textContent = summary.songs ? `${summary.songs.toLocaleString("es-ES")} canciones` : "Se calculará durante la sincronización";
-  $("reviewTargetRow").hidden = state.route !== "tt";
+  const targetRowShown = accountCopy || state.route === "ts" || state.route === "ys" || state.route === "ty" || state.route === "sy";
+  $("reviewTargetRow").hidden = !targetRowShown;
   $("reviewTarget").textContent = Selection.ttTargetLabel({
     real: REAL,
     ttTargetMode: state.ttTargetMode,

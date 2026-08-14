@@ -75,61 +75,66 @@
         <p class="screen__sub">Elige la ruta y conecta las cuentas que necesites. Todo ocurre en tu máquina: nada se sube a un servidor.</p>
       </div>
 
-      <div class="route-select" role="radiogroup" aria-label="Ruta de sincronización">
-        <button class="route-tile is-selected" role="radio" aria-checked="true" data-route="st">
-          <span class="route-tile__logos">
-            <svg class="logo-mini" width="18" height="18" viewBox="0 0 34 34" aria-hidden="true">
-              <circle cx="17" cy="17" r="15.5" fill="none" stroke="currentColor" stroke-width="1.5" opacity="0.55"/>
-              <path d="M9.5 13.5c5-1.5 10-1 14 1M11 18.5c3.8-1.2 8-.8 11 1.2M12.6 23c2.8-.9 6-.6 8.2.9" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round"/>
-            </svg>
-            <svg class="route-tile__arrow" width="14" height="10" viewBox="0 0 14 10" aria-hidden="true">
-              <path d="M0 5h11m0 0L8 2m3 3-3 3" fill="none" stroke="var(--accent)" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"/>
-            </svg>
-            <svg class="logo-mini" width="18" height="18" viewBox="0 0 34 34" aria-hidden="true">
-              <circle cx="17" cy="17" r="13" fill="none" stroke="currentColor" stroke-width="1.5" opacity="0.55"/>
-              <circle cx="17" cy="17" r="3.4" fill="currentColor"/>
-            </svg>
-          </span>
-          <span class="route-tile__name">Spotify → Tidal</span>
-          <span class="route-tile__desc">Playlists y favoritos</span>
-          <span class="route-tile__badge">Recomendada</span>
-        </button>
+      <div class="route-picker" role="radiogroup" aria-label="Ruta de sincronización">
+        <div class="route-picker__side">
+          <span class="route-picker__label">Desde</span>
+          <div class="route-picker__options" data-picker-side="source">
+            <button class="service-option is-selected" role="radio" aria-checked="true" data-service="spotify" data-picker-option="source">
+              <svg class="logo-mini" width="18" height="18" viewBox="0 0 34 34" aria-hidden="true">
+                <circle cx="17" cy="17" r="15.5" fill="none" stroke="currentColor" stroke-width="1.5" opacity="0.55"/>
+                <path d="M9.5 13.5c5-1.5 10-1 14 1M11 18.5c3.8-1.2 8-.8 11 1.2M12.6 23c2.8-.9 6-.6 8.2.9" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round"/>
+              </svg>
+              <span>Spotify</span>
+            </button>
+            <button class="service-option" role="radio" aria-checked="false" data-service="ytmusic" data-picker-option="source">
+              <svg class="logo-mini" width="18" height="18" viewBox="0 0 34 34" aria-hidden="true">
+                <rect x="2.5" y="2.5" width="29" height="29" rx="8" fill="none" stroke="currentColor" stroke-width="1.5" opacity="0.55"/>
+                <path d="M14.5 11.5l8 5.5-8 5.5z" fill="currentColor"/>
+              </svg>
+              <span>YouTube Music</span>
+            </button>
+            <button class="service-option" role="radio" aria-checked="false" data-service="tidal" data-picker-option="source">
+              <svg class="logo-mini" width="18" height="18" viewBox="0 0 34 34" aria-hidden="true">
+                <circle cx="17" cy="17" r="13" fill="none" stroke="currentColor" stroke-width="1.5" opacity="0.55"/>
+                <circle cx="17" cy="17" r="3.4" fill="currentColor"/>
+              </svg>
+              <span>Tidal</span>
+            </button>
+          </div>
+        </div>
 
-        <button class="route-tile" role="radio" aria-checked="false" data-route="yt">
-          <span class="route-tile__logos">
-            <svg class="logo-mini" width="18" height="18" viewBox="0 0 34 34" aria-hidden="true">
-              <rect x="2.5" y="2.5" width="29" height="29" rx="8" fill="none" stroke="currentColor" stroke-width="1.5" opacity="0.55"/>
-              <path d="M14.5 11.5l8 5.5-8 5.5z" fill="currentColor"/>
-            </svg>
-            <svg class="route-tile__arrow" width="14" height="10" viewBox="0 0 14 10" aria-hidden="true">
-              <path d="M0 5h11m0 0L8 2m3 3-3 3" fill="none" stroke="var(--accent)" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"/>
-            </svg>
-            <svg class="logo-mini" width="18" height="18" viewBox="0 0 34 34" aria-hidden="true">
-              <circle cx="17" cy="17" r="13" fill="none" stroke="currentColor" stroke-width="1.5" opacity="0.55"/>
-              <circle cx="17" cy="17" r="3.4" fill="currentColor"/>
-            </svg>
-          </span>
-          <span class="route-tile__name">YouTube Music → Tidal</span>
-          <span class="route-tile__desc">Playlists y Me gusta</span>
-        </button>
+        <div class="route-picker__arrow" aria-hidden="true">
+          <svg width="30" height="18" viewBox="0 0 30 18" fill="none">
+            <path d="M1 9h25m0 0-6-6m6 6-6 6" stroke="var(--accent)" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"/>
+          </svg>
+        </div>
 
-        <button class="route-tile" role="radio" aria-checked="false" data-route="tt">
-          <span class="route-tile__logos">
-            <svg class="logo-mini" width="18" height="18" viewBox="0 0 34 34" aria-hidden="true">
-              <circle cx="17" cy="17" r="13" fill="none" stroke="currentColor" stroke-width="1.5" opacity="0.55"/>
-              <circle cx="17" cy="17" r="3.4" fill="currentColor"/>
-            </svg>
-            <svg class="route-tile__arrow" width="14" height="10" viewBox="0 0 14 10" aria-hidden="true">
-              <path d="M0 5h11m0 0L8 2m3 3-3 3" fill="none" stroke="var(--accent)" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"/>
-            </svg>
-            <svg class="logo-mini" width="18" height="18" viewBox="0 0 34 34" aria-hidden="true">
-              <circle cx="17" cy="17" r="13" fill="none" stroke="currentColor" stroke-width="1.5" opacity="0.55"/>
-              <circle cx="17" cy="17" r="3.4" fill="currentColor"/>
-            </svg>
-          </span>
-          <span class="route-tile__name">Tidal → Tidal</span>
-          <span class="route-tile__desc">Entre dos cuentas</span>
-        </button>
+        <div class="route-picker__side">
+          <span class="route-picker__label">Hacia</span>
+          <div class="route-picker__options" data-picker-side="target">
+            <button class="service-option" role="radio" aria-checked="false" data-service="spotify" data-picker-option="target">
+              <svg class="logo-mini" width="18" height="18" viewBox="0 0 34 34" aria-hidden="true">
+                <circle cx="17" cy="17" r="15.5" fill="none" stroke="currentColor" stroke-width="1.5" opacity="0.55"/>
+                <path d="M9.5 13.5c5-1.5 10-1 14 1M11 18.5c3.8-1.2 8-.8 11 1.2M12.6 23c2.8-.9 6-.6 8.2.9" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round"/>
+              </svg>
+              <span>Spotify</span>
+            </button>
+            <button class="service-option" role="radio" aria-checked="false" data-service="ytmusic" data-picker-option="target">
+              <svg class="logo-mini" width="18" height="18" viewBox="0 0 34 34" aria-hidden="true">
+                <rect x="2.5" y="2.5" width="29" height="29" rx="8" fill="none" stroke="currentColor" stroke-width="1.5" opacity="0.55"/>
+                <path d="M14.5 11.5l8 5.5-8 5.5z" fill="currentColor"/>
+              </svg>
+              <span>YouTube Music</span>
+            </button>
+            <button class="service-option is-selected" role="radio" aria-checked="true" data-service="tidal" data-picker-option="target">
+              <svg class="logo-mini" width="18" height="18" viewBox="0 0 34 34" aria-hidden="true">
+                <circle cx="17" cy="17" r="13" fill="none" stroke="currentColor" stroke-width="1.5" opacity="0.55"/>
+                <circle cx="17" cy="17" r="3.4" fill="currentColor"/>
+              </svg>
+              <span>Tidal</span>
+            </button>
+          </div>
+        </div>
       </div>
 
       <div class="connect-section">
@@ -227,6 +232,40 @@
             <div class="provider-card__foot">
               <button class="btn btn--secondary btn--block" id="btnConnectTidalTarget">Conectar cuenta destino</button>
               <button class="link-btn provider-card__logout" id="btnLogoutTidalTarget" hidden>Desconectar</button>
+            </div>
+          </div>
+
+          <div class="provider-card provider-card--source" id="cardSpotifySource" hidden>
+            <div class="provider-card__top">
+              <svg class="provider-card__logo" width="34" height="34" viewBox="0 0 34 34" aria-hidden="true">
+                <circle cx="17" cy="17" r="15.5" fill="none" stroke="currentColor" stroke-width="1.5" opacity="0.55"/>
+                <path d="M9.5 13.5c5-1.5 10-1 14 1M11 18.5c3.8-1.2 8-.8 11 1.2M12.6 23c2.8-.9 6-.6 8.2.9" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round"/>
+              </svg>
+              <div>
+                <h2>Spotify · Cuenta origen</h2>
+                <p class="provider-card__state" id="stateSpotifySource" data-state="off">No conectado</p>
+              </div>
+            </div>
+            <div class="provider-card__foot">
+              <button class="btn btn--secondary btn--block" id="btnConnectSpotifySource">Conectar cuenta origen</button>
+              <button class="link-btn provider-card__logout" id="btnLogoutSpotifySource" hidden>Desconectar</button>
+            </div>
+          </div>
+
+          <div class="provider-card provider-card--target" id="cardSpotifyTarget" hidden>
+            <div class="provider-card__top">
+              <svg class="provider-card__logo" width="34" height="34" viewBox="0 0 34 34" aria-hidden="true">
+                <circle cx="17" cy="17" r="15.5" fill="none" stroke="currentColor" stroke-width="1.5" opacity="0.55"/>
+                <path d="M9.5 13.5c5-1.5 10-1 14 1M11 18.5c3.8-1.2 8-.8 11 1.2M12.6 23c2.8-.9 6-.6 8.2.9" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round"/>
+              </svg>
+              <div>
+                <h2>Spotify · Cuenta destino</h2>
+                <p class="provider-card__state" id="stateSpotifyTarget" data-state="off">No conectado</p>
+              </div>
+            </div>
+            <div class="provider-card__foot">
+              <button class="btn btn--secondary btn--block" id="btnConnectSpotifyTarget">Conectar cuenta destino</button>
+              <button class="link-btn provider-card__logout" id="btnLogoutSpotifyTarget" hidden>Desconectar</button>
             </div>
           </div>
         </div>
@@ -604,6 +643,7 @@
 <script src="tt-copy.js"></script>
 <script src="format.js"></script>
 <script src="selection.js"></script>
+<script src="route-model.js"></script>
 <script src="sync-request.js"></script>
 <script src="yt-setup.js"></script>
 <script src="sync-log.js"></script>

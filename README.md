@@ -7,6 +7,8 @@ Relay has two parts:
 - **Shell**: Tauri v2 (Rust) desktop app in `src-tauri/` with a vanilla-JS frontend (`src-tauri/ui/`).
 - **Engine**: a Python CLI (`spotify_to_tidal`) in `src/spotify_to_tidal/`, spawned per operation. The frontend talks to it through the `window.relay` contract and the IPC commands in `src-tauri/src/commands.rs`.
 
+Every pair between Spotify, YouTube Music and Tidal is supported (8 routes): Spotify → Tidal, YouTube Music → Tidal, Tidal → Tidal (two accounts), Spotify → Spotify (two accounts), Tidal → Spotify, YouTube Music → Spotify, Tidal → YouTube Music, Spotify → YouTube Music. Routes into YouTube Music require the **manual** (browser-headers) connection — the Google OAuth only grants read access.
+
 ---
 
 ## Requirements
@@ -159,6 +161,41 @@ spotify_to_tidal --ytmusic-liked                     # sync liked songs
 spotify_to_tidal --ytmusic-analyze <ID> --ytmusic-dry  # stats only, nothing written
 spotify_to_tidal --ytmusic-output-dir <DIR>          # where CSV/TXT exports land
 ```
+
+### Spotify → Spotify (two accounts)
+
+```bash
+spotify_to_tidal --spotify-copy-playlist "Liked Songs"  # copy favorites (or a playlist
+  --spotify-copy-source-file .cache-spotify-source      # by id) between two accounts
+  --spotify-copy-target-file .cache-spotify-target
+  --spotify-copy-target-name "Name"                     # reused or created by name
+  # or --spotify-copy-target-existing <PLAYLIST_ID>     # add to an existing playlist
+```
+
+### Tidal / YT Music → Spotify
+
+```bash
+spotify_to_tidal --to-spotify-source tidal \
+  --to-spotify-playlist "Favorites / Tracks" \
+  --to-spotify-target-name "Mi playlist"
+spotify_to_tidal --to-spotify-source ytmusic --to-spotify-liked \
+  --to-spotify-target-name "Mis favoritos"
+```
+
+### Tidal / Spotify → YouTube Music
+
+```bash
+spotify_to_tidal --to-ytmusic-source tidal --to-ytmusic-liked \
+  --to-ytmusic-target-name "Mi playlist"
+spotify_to_tidal --to-ytmusic-source spotify \
+  --to-ytmusic-playlist 37i9dQZF1DXcBWIGoYBM5M \
+  --to-ytmusic-target-name "Road Trip"
+```
+
+> **YouTube Music as destination** requires the manual browser-headers
+> connection (`--ytmusic-setup` or the desktop app's manual setup): the
+> official Google OAuth only requests read access and cannot create
+> playlists.
 
 ### Reimport not-found tracks
 

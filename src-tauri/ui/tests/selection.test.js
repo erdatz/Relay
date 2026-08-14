@@ -11,19 +11,31 @@ const demoData = {
     { id: 'yt-liked', name: 'Me gusta', count: 213, liked: true },
     { id: 'yt-mix1', name: 'Mix de descubrimiento', count: 50 },
   ],
+  PLAYLISTS_TIDAL: [
+    { id: 't-fav', name: 'Mis favoritos', count: 342, isFavorites: true },
+    { id: 't-chill', name: 'Chill Vibes', count: 64 },
+  ],
 };
 const demoFavorites = 342;
 const SENTINEL = 'Favorites / Tracks';
 const selected = (ids) => new Set(ids);
 
 describe('playlistDataFor', () => {
-  it('devuelve la lista de YouTube para la ruta yt', () => {
+  it('devuelve la lista de YouTube para las rutas con origen ytmusic', () => {
     expect(Selection.playlistDataFor('yt', demoData)).toBe(demoData.PLAYLISTS_YT);
+    expect(Selection.playlistDataFor('ys', demoData)).toBe(demoData.PLAYLISTS_YT);
   });
 
-  it('devuelve la lista de Spotify para la ruta st (y cualquier otra)', () => {
+  it('devuelve la lista de Spotify para las rutas con origen spotify', () => {
     expect(Selection.playlistDataFor('st', demoData)).toBe(demoData.PLAYLISTS_SPOTIFY);
-    expect(Selection.playlistDataFor('tt', demoData)).toBe(demoData.PLAYLISTS_SPOTIFY);
+    expect(Selection.playlistDataFor('ss', demoData)).toBe(demoData.PLAYLISTS_SPOTIFY);
+    expect(Selection.playlistDataFor('sy', demoData)).toBe(demoData.PLAYLISTS_SPOTIFY);
+  });
+
+  it('devuelve la lista de Tidal para las rutas con origen tidal', () => {
+    expect(Selection.playlistDataFor('tt', demoData)).toBe(demoData.PLAYLISTS_TIDAL);
+    expect(Selection.playlistDataFor('ts', demoData)).toBe(demoData.PLAYLISTS_TIDAL);
+    expect(Selection.playlistDataFor('ty', demoData)).toBe(demoData.PLAYLISTS_TIDAL);
   });
 });
 
@@ -268,6 +280,97 @@ describe('scopeLabel', () => {
 
   it('plural con varias playlists', () => {
     expect(Selection.scopeLabel({ playlists: 3 })).toBe('3 playlists');
+  });
+});
+
+describe('selectionScope: rutas nuevas', () => {
+  const demoData = {
+    PLAYLISTS_SPOTIFY: [
+      { id: 'fav', name: 'Favoritos', count: 128, liked: true },
+      { id: 'chill', name: 'Chill Focus', count: 84 },
+    ],
+    PLAYLISTS_YT: [{ id: 'yt-liked', name: 'Me gusta', count: 213, liked: true }],
+    PLAYLISTS_TIDAL: [
+      { id: 't-fav', name: 'Mis favoritos', count: 342, isFavorites: true },
+      { id: 't-chill', name: 'Chill Vibes', count: 64 },
+    ],
+  };
+  const demoFavorites = 342;
+  const SENTINEL = 'Favorites / Tracks';
+
+  it('ss real con listas cargadas: cuenta con el ítem origen', () => {
+    const scope = Selection.selectionScope({
+      route: 'ss',
+      real: true,
+      stMode: 'all',
+      selected: new Set(),
+      ttSource: 'Chill Vibes',
+      ttSourcePlaylists: demoData.PLAYLISTS_TIDAL,
+      favoritesSentinel: SENTINEL,
+      demoData,
+      demoFavorites,
+    });
+    expect(scope).toEqual({ playlists: 1, songs: 64 });
+  });
+
+  it('ts real sin listas cargadas: alcance por cuenta', () => {
+    const scope = Selection.selectionScope({
+      route: 'ts',
+      real: true,
+      stMode: 'all',
+      selected: new Set(),
+      ttSource: SENTINEL,
+      ttSourcePlaylists: null,
+      favoritesSentinel: SENTINEL,
+      demoData,
+      demoFavorites,
+    });
+    expect(scope).toEqual({ playlists: 1, songs: 0 });
+  });
+
+  it('ts demo: cuenta con los favoritos de la cuenta origen', () => {
+    const scope = Selection.selectionScope({
+      route: 'ts',
+      real: false,
+      stMode: 'all',
+      selected: new Set(),
+      ttSource: SENTINEL,
+      ttSourcePlaylists: null,
+      favoritesSentinel: SENTINEL,
+      demoData,
+      demoFavorites,
+    });
+    expect(scope).toEqual({ playlists: 1, songs: 342 });
+  });
+
+  it('ys real: cuenta las playlists seleccionadas', () => {
+    const scope = Selection.selectionScope({
+      route: 'ys',
+      real: true,
+      stMode: 'all',
+      selected: new Set(['yt-liked']),
+      ttSource: SENTINEL,
+      ttSourcePlaylists: null,
+      favoritesSentinel: SENTINEL,
+      demoData,
+      demoFavorites,
+    });
+    expect(scope).toEqual({ playlists: 1, songs: 0 });
+  });
+
+  it('sy demo: suma los counts de las playlists seleccionadas', () => {
+    const scope = Selection.selectionScope({
+      route: 'sy',
+      real: false,
+      stMode: 'all',
+      selected: new Set(['fav', 'chill']),
+      ttSource: SENTINEL,
+      ttSourcePlaylists: null,
+      favoritesSentinel: SENTINEL,
+      demoData,
+      demoFavorites,
+    });
+    expect(scope).toEqual({ playlists: 2, songs: 212 });
   });
 });
 

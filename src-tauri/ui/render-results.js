@@ -11,6 +11,9 @@
 
 "use strict";
 
+/* Nombres legibles de los servicios para los textos de resultados. */
+const SERVICE_LABELS = { spotify: "Spotify", ytmusic: "YouTube Music", tidal: "Tidal" };
+
 function renderResults() {
   if (REAL) renderResultsReal();
   else renderResultsDemo();
@@ -44,28 +47,28 @@ function renderResultsDemo() {
     demoFavorites: DemoData.TIDAL_FAVORITES,
   });
   const speed = route === "tt" ? 150 : 55;
-  const isTt = route === "tt";
-  const matched = isTt ? total : Math.floor(total * 0.965);
+  const isCopy = route === "tt" || route === "ss";
+  const matched = isCopy ? total : Math.floor(total * 0.965);
   const missing = total - matched;
   const cancelled = state.cancelRequested && !state.syncDone;
   setResultState(cancelled ? "cancelled" : (missing > 0 ? "completed-with-issues" : "completed"), cancelled
     ? "La sincronización se canceló antes de terminar."
     : missing > 0 ? `${matched} encontradas y ${missing} no encontradas.` : "Todas las pistas seleccionadas se copiaron.");
 
-  $("resultHeroLabel").textContent = isTt ? "favoritos en Tidal" : "pistas en Tidal";
+  $("resultHeroLabel").textContent = isCopy ? `favoritos en ${SERVICE_LABELS[ROUTES[route].target]}` : `pistas en ${SERVICE_LABELS[ROUTES[route].target]}`;
   $("resultBig").textContent = `${matched} / ${total}`;
 
-  $("resultLabelPlaylists").textContent = isTt ? "Favoritos" : "Playlists creadas";
-  $("resultPlaylists").textContent = isTt ? String(total) : String(Selection.selectedPlaylists({ route, selected: state.selected, demoData: DemoData }).length);
-  $("resultLabelMissing").textContent = isTt ? "Copiadas" : "No encontradas";
-  $("resultMissing").textContent = isTt ? String(total) : String(missing);
-  $("resultMissing").classList.toggle("stat__value--warn", !isTt && missing > 0);
+  $("resultLabelPlaylists").textContent = isCopy ? "Favoritos" : "Playlists creadas";
+  $("resultPlaylists").textContent = isCopy ? String(total) : String(Selection.selectedPlaylists({ route, selected: state.selected, demoData: DemoData }).length);
+  $("resultLabelMissing").textContent = isCopy ? "Copiadas" : "No encontradas";
+  $("resultMissing").textContent = isCopy ? String(total) : String(missing);
+  $("resultMissing").classList.toggle("stat__value--warn", !isCopy && missing > 0);
   $("resultTime").textContent = Format.fmtTime(state.syncElapsed || total / speed);
   $("resultLabelTime").textContent = "Tiempo total";
   $("resultRate").textContent = speed + "/s";
-  $("resultLabelRate").textContent = isTt ? "Copiadas por segundo" : "Velocidad media";
+  $("resultLabelRate").textContent = isCopy ? "Copiadas por segundo" : "Velocidad media";
 
-  if (isTt) {
+  if (isCopy) {
     $("ttBlock").hidden = false;
     $("missingBlock").hidden = true;
     $("ttPlaylistName").textContent = Selection.ttTargetLabel({
@@ -102,7 +105,7 @@ async function renderResultsReal() {
   const route = state.route;
   // F2b: el export single-account (favoritos → playlist) renderiza como un
   // flujo normal (encontradas/no encontradas), no como copia tt.
-  const isTt = route === "tt" && state.lastJobKind !== "favorites-export";
+  const isCopy = (route === "tt" || route === "ss") && state.lastJobKind !== "favorites-export";
   const s = state.realStats;
   const missing = s.not_found;
   const elapsed = state.lastExit && typeof state.lastExit.elapsed === "number"
@@ -121,30 +124,30 @@ async function renderResultsReal() {
     ? "La sincronización se canceló; se muestran los resultados parciales."
     : status === "failed"
       ? "La sincronización no terminó. Revisa el registro y vuelve a intentarlo."
-      : isTt
+      : isCopy
         ? (s.skipped > 0
             ? `${s.matched} copiadas, ${s.skipped} ya existentes${missing > 0 ? `, ${missing} no se pudieron copiar` : ""}.`
             : missing > 0 ? `${s.matched} copiadas y ${missing} no se pudieron copiar.` : "Todas las pistas se copiaron.")
         : missing > 0 ? `${s.matched} encontradas y ${missing} no encontradas.` : "Todas las pistas procesadas se copiaron.");
 
-  $("resultHeroLabel").textContent = isTt ? "canciones en la cuenta destino" : "pistas en Tidal";
-  // Ruta tt: el hero más compacto deja ver la lista de no copiadas sin scroll.
-  $("resultHero").classList.toggle("result-hero--compact", isTt);
+  $("resultHeroLabel").textContent = isCopy ? "canciones en la cuenta destino" : `pistas en ${SERVICE_LABELS[ROUTES[route].target]}`;
+  // Rutas de copia: el hero más compacto deja ver la lista de no copiadas sin scroll.
+  $("resultHero").classList.toggle("result-hero--compact", isCopy);
   $("resultBig").textContent = s.total ? `${s.matched} / ${sourceTotal}` : "Sin datos";
 
-  $("resultLabelPlaylists").textContent = isTt ? "Copiadas" : "Playlists sincronizadas";
-  $("resultPlaylists").textContent = isTt ? (s.total ? String(s.matched) : "Sin datos") : String(s.playlists);
-  $("resultLabelMissing").textContent = isTt ? "Ya existentes" : "No encontradas";
-  $("resultMissing").textContent = isTt
+  $("resultLabelPlaylists").textContent = isCopy ? "Copiadas" : "Playlists sincronizadas";
+  $("resultPlaylists").textContent = isCopy ? (s.total ? String(s.matched) : "Sin datos") : String(s.playlists);
+  $("resultLabelMissing").textContent = isCopy ? "Ya existentes" : "No encontradas";
+  $("resultMissing").textContent = isCopy
     ? (s.total ? String(s.skipped) : "Sin datos")
     : (s.total ? String(missing) : "Sin datos");
-  $("resultMissing").classList.toggle("stat__value--warn", !isTt && missing > 0);
+  $("resultMissing").classList.toggle("stat__value--warn", !isCopy && missing > 0);
   $("resultTime").textContent = elapsed ? Format.fmtTime(elapsed) : "No disponible";
   $("resultLabelTime").textContent = "Tiempo total";
   $("resultRate").textContent = s.rate ? s.rate.toFixed(1) + "/s" : "No disponible";
-  $("resultLabelRate").textContent = isTt ? "Copiadas por segundo" : "Velocidad media";
+  $("resultLabelRate").textContent = isCopy ? "Copiadas por segundo" : "Velocidad media";
 
-  if (isTt) {
+  if (isCopy) {
     $("ttBlock").hidden = false;
     // Las pistas que no se pudieron copiar van ANTES de "Tu playlist":
     // es la información que el usuario busca al abrir resultados.
@@ -179,7 +182,7 @@ async function renderResultsReal() {
   list.innerHTML = "";
 
   // El bridge actual abre el archivo más reciente; no distingue formatos.
-  $("missingTitle").textContent = "No encontradas en Tidal";
+  $("missingTitle").textContent = `No encontradas en ${SERVICE_LABELS[ROUTES[route].target]}`;
   $("btnExportCsv").textContent = "Abrir lista";
   $("btnExportCsv").hidden = false;
   $("btnExportTxt").hidden = true;

@@ -43,6 +43,27 @@ def test_open_spotify_session_builds_client_with_oauth(mocker):
     assert session is mock_spotify.return_value
 
 
+def test_open_spotify_session_uses_explicit_cache_file(mocker):
+    """Per-account sessions (source/target) override the username cache."""
+    mock_oauth = mocker.patch(
+        "spotify_to_tidal.providers.spotify.auth.spotipy.SpotifyOAuth", autospec=True
+    )
+    mocker.patch(
+        "spotify_to_tidal.providers.spotify.auth.spotipy.Spotify", autospec=True
+    )
+    mock_oauth.return_value.get_access_token.return_value = "mock_access_token"
+
+    config = {
+        "username": "test_user",
+        "client_id": "id",
+        "client_secret": "secret",
+        "redirect_uri": "http://127.0.0.1/",
+    }
+    open_spotify_session(config, cache_file=".cache-spotify-source")
+
+    assert mock_oauth.call_args.kwargs["cache_path"] == ".cache-spotify-source"
+
+
 def test_open_spotify_session_raises_on_oauth_error(mocker):
     """Auth failure raises — the cli/scripts decide whether to exit."""
     mock_oauth = mocker.patch(

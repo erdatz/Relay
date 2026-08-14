@@ -32,9 +32,28 @@ def test_spotify_auth_prints_auth_ok_contract(mocker):
     out = mocker.patch.object(sys, "stdout")
     main(["spotify"])
 
-    open_mock.assert_called_once_with({"client_id": "cid", "client_secret": "csec"})
+    open_mock.assert_called_once_with(
+        {"client_id": "cid", "client_secret": "csec"}, cache_file=None
+    )
     calls = "".join(str(c) for c in out.write.call_args_list)
     assert f"{AUTH_OK_PREFIX} spotify" in calls
+
+
+def test_spotify_auth_uses_explicit_cache_file(mocker):
+    open_mock = mocker.patch(
+        "spotify_to_tidal.scripts.auth_desktop.open_spotify_session"
+    )
+    config_mock = mocker.Mock()
+    config_mock.spotify = {"client_id": "cid", "client_secret": "csec"}
+    mocker.patch("spotify_to_tidal.scripts.auth_desktop.load_config", return_value=config_mock)
+    mocker.patch.object(sys, "stdout")
+
+    main(["spotify", "--cache-file", ".cache-spotify-source"])
+
+    open_mock.assert_called_once_with(
+        {"client_id": "cid", "client_secret": "csec"},
+        cache_file=".cache-spotify-source",
+    )
 
 
 def test_spotify_auth_fails_without_credentials(mocker):

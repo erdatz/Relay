@@ -32,8 +32,12 @@ def _fail(message: str) -> NoReturn:
     sys.exit(1)
 
 
-def auth_spotify() -> None:
-    """Open a Spotify session via spotipy and print the AUTH_OK contract."""
+def auth_spotify(cache_file: str | None = None) -> None:
+    """Open a Spotify session via spotipy and print the AUTH_OK contract.
+
+    ``cache_file`` overrides the default ``.cache-<username>`` path —
+    the per-account sessions (source/target of Spotify → Spotify) use it.
+    """
     try:
         config = load_config()
     except ValueError as e:
@@ -45,7 +49,7 @@ def auth_spotify() -> None:
             "config.yml no tiene client_id/client_secret de Spotify. "
             "Configuralos para conectar la cuenta."
         )
-    open_spotify_session(spotify)  # abre el navegador y persiste .cache-<user>
+    open_spotify_session(spotify, cache_file=cache_file)  # abre navegador y persiste cache
     print(f"{AUTH_OK_PREFIX} spotify")
 
 
@@ -71,11 +75,17 @@ def main(argv: list[str] | None = None) -> None:
         help="Archivo de sesión Tidal (.session.yml por defecto; "
         ".session_source.yml / .session_target.yml para la copia tt).",
     )
+    parser.add_argument(
+        "--cache-file",
+        default=None,
+        help="Archivo de cache de token de Spotify (por defecto .cache-<username>; "
+        ".cache-spotify-source / .cache-spotify-target para la copia ss).",
+    )
     args = parser.parse_args(argv)
 
     try:
         if args.service == "spotify":
-            auth_spotify()
+            auth_spotify(args.cache_file)
         else:
             auth_tidal(args.session_file)
     except KeyboardInterrupt:

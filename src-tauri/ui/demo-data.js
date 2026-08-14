@@ -38,6 +38,15 @@
 
   const TIDAL_FAVORITES = 342; // pistas de ejemplo (demo)
 
+  /* Playlists demo de una cuenta de Tidal (favoritos primero), con la
+     misma forma que emite el CLI (isFavorites / name / count). */
+  const PLAYLISTS_TIDAL = [
+    { id: "t-fav",      name: "Mis favoritos", count: 342, isFavorites: true },
+    { id: "t-chill",    name: "Chill Vibes",   count: 64 },
+    { id: "t-workout",  name: "Workout Mix",   count: 51 },
+    { id: "t-90s",      name: "90s Classics",  count: 96 },
+  ];
+
   const MISSING_SONGS = [
     { song: "Bzrp Music Sessions, Vol. 53", artist: "Bizarrap y Quevedo" },
     { song: "La Bachata (remix)",           artist: "Manuel Turizo" },
@@ -45,14 +54,17 @@
     { song: "Monaco",                       artist: "Bad Bunny" },
   ];
 
-  /* Lista demo de la ruta (st/yt). */
+  /* Lista demo de la ruta, según el servicio ORIGEN. */
   function playlistsFor(route) {
-    return route === "yt" ? PLAYLISTS_YT : PLAYLISTS_SPOTIFY;
+    if (route === "yt" || route === "ys") return PLAYLISTS_YT;
+    if (route === "tt" || route === "ts" || route === "ty") return PLAYLISTS_TIDAL;
+    return PLAYLISTS_SPOTIFY;
   }
 
   return {
     PLAYLISTS_SPOTIFY,
     PLAYLISTS_YT,
+    PLAYLISTS_TIDAL,
     TIDAL_FAVORITES,
     MISSING_SONGS,
     playlistsFor,

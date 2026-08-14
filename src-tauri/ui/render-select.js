@@ -14,31 +14,57 @@
 
 let ytListInFlight = false; // evita dobles listados concurrentes (doble click)
 
+/* Rutas que usan el selector de cuenta origen/destino (tt/ss) o el
+   selector de una sola playlist de la cuenta única (ts/ty). */
+function isAccountSourceRoute(route) {
+  return RouteModel.routeKind(route).accountSource;
+}
+
+/* Rutas cuyo destino es SIEMPRE una playlist por nombre. */
+function isNameDestinationRoute(route) {
+  return RouteModel.routeKind(route).nameDestination;
+}
+
+/* Rutas con lista de playlists seleccionable (multi-select). */
+function isMultiSourceRoute(route) {
+  return RouteModel.routeKind(route).multiSource;
+}
+
+/* Sentinel de favoritos del ORIGEN según el servicio de la cuenta. */
+function sourceFavoritesValue(route) {
+  return RouteModel.sourceSentinel(route);
+}
+
 /* ---------- Pantalla 2: selección / configuración ---------- */
 function renderSelect() {
   $("selectTitle").textContent = ROUTES[state.route].selectTitle;
   $("selectSub").textContent = ROUTES[state.route].selectSub;
   $("stepperLabel2").textContent = ROUTES[state.route].step2;
 
-  const isTt = state.route === "tt";
-  $("nameBlock").hidden = !isTt;
+  const accountSource = isAccountSourceRoute(state.route);
+  // nameBlock: destino por nombre — siempre en ts/ys/ty/sy; solo en el
+  // modo "Crear playlist nueva…" en tt/ss (y en la demo).
+  $("nameBlock").hidden = !(
+    (isNameDestinationRoute(state.route) && REAL) ||
+    (accountSource && (!REAL || state.ttTargetMode === "new"))
+  );
   $("realSpotifyBlock").hidden = !(REAL && state.route === "st");
   // F2b: el export single-account vive en la ruta tt real (usa .session.yml).
-  $("shareFavoritesBlock").hidden = !(REAL && isTt);
+  $("shareFavoritesBlock").hidden = !(REAL && state.route === "tt");
   // F2c: el nombre opcional de destino vive en la ruta yt real.
   $("ytNameBlock").hidden = !(REAL && state.route === "yt");
-  // El selector de playlists de Spotify (F1b) aparece solo en el modo
-  // "Elegir playlists" de la ruta st; yt lo usa siempre.
+  // El selector de playlists aparece en st (modo "Elegir playlists"),
+  // yt, ys y sy; las rutas con selector de cuenta usan ttSourceBlock.
   $("selectTools").hidden =
-    isTt || (REAL && state.route === "st" && state.stMode !== "playlists");
+    accountSource || (REAL && state.route === "st" && state.stMode !== "playlists");
 
-  if (isTt) {
+  if (accountSource) {
     renderTtSelects();
     updateDock();
     return;
   }
 
-  if (REAL && state.route === "yt") {
+  if (REAL && (state.route === "yt" || state.route === "ys")) {
     loadYtPlaylists();
     return;
   }
@@ -48,10 +74,15 @@ function renderSelect() {
     return;
   }
 
+  if (REAL && state.route === "sy") {
+    loadSpotifyPlaylists();
+    return;
+  }
+
   if (!REAL && !state.played) loadPlaylists();
 }
 
-/* ---------- Ruta tt: listas reales de Tidal ---------- */
+/* ---------- Rutas con selector de cuenta: listas reales ---------- */
 
 /* ¿Existe un <option> con ese value en el select? (los nombres de playlist
    pueden contener comillas: nada de selectores CSS interpolados). */
@@ -62,12 +93,14 @@ function ttSelectHasOption(select, value) {
   return false;
 }
 
-/* Value del select destino según el estado (favoritos por defecto). */
+/* Value del select destino según el estado (favoritos por defecto; el
+   destino de ss no tiene favoritos: cae en "Crear playlist nueva…"). */
 function ttTargetSelectValue() {
   if (state.ttTargetMode === "new") return "__new__";
   if (state.ttTargetMode === "existing" && state.ttTargetName) {
     return state.ttTargetName;
   }
+  if (state.route === "ss") return "__new__";
   return TT_SOURCE_FAVORITES;
 }
 
@@ -89,7 +122,8 @@ function updateTtTargetHint() {
 function restoreTtSourceSelection() {
   const sel = $("ttSourceSelect");
   const custom = $("ttSourceCustom");
-  if (state.ttSource && state.ttSource !== TT_SOURCE_FAVORITES) {
+  const favValue = sourceFavoritesValue(state.route);
+  if (state.ttSource && state.ttSource !== favValue) {
     if (ttSelectHasOption(sel, state.ttSource)) {
       sel.value = state.ttSource;
       custom.value = "";
@@ -101,47 +135,69 @@ function restoreTtSourceSelection() {
     custom.hidden = false;
     return;
   }
-  sel.value = TT_SOURCE_FAVORITES;
+  sel.value = favValue;
   custom.value = "";
   custom.hidden = true;
 }
 
-/* Render del paso 2 de la ruta tt. Demo: igual que antes (select estático de
-   origen + input de nombre). Real: selects de origen/destino reales con
-   las listas cargadas; sin listas se cargan (o se muestra el error). */
+/* Label del ítem favoritos del origen según el servicio. */
+function favoritesOptionLabel(route, srcFav) {
+  if (route === "ss") {
+    const count = srcFav && srcFav.count ? ` (${srcFav.count.toLocaleString("es-ES")} canciones)` : "";
+    return `Me gusta${count}`;
+  }
+  const count = srcFav && srcFav.count ? ` (${srcFav.count.toLocaleString("es-ES")} canciones)` : "";
+  return `Mis favoritos${count}`;
+}
+
+/* Render del paso 2 de las rutas con selector de cuenta (tt: Tidal
+   source/target; ss: Spotify source/target; ts/ty: cuenta única de
+   Tidal + playlist destino por nombre). Demo: igual que antes (select
+   estático de origen + input de nombre). Real: selects reales con las
+   listas cargadas; sin listas se cargan (o se muestra el error). */
 function renderTtSelects() {
   $("ttSourceBlock").hidden = false;
   const sel = $("ttSourceSelect");
   const custom = $("ttSourceCustom");
+  const favValue = sourceFavoritesValue(state.route);
   if (!REAL) {
-    $("ttTargetBlock").hidden = true;
+    $("ttTargetBlock").hidden = state.route === "ts" || state.route === "ty";
     $("nameBlock").hidden = false;
     $("nameHint").textContent =
       `Se copiarán ${DemoData.TIDAL_FAVORITES} favoritos. La playlist se crea o actualiza en cada sincronización.`;
-    if (state.ttSource && state.ttSource !== TT_SOURCE_FAVORITES) {
+    if (state.ttSource && state.ttSource !== favValue) {
       sel.value = "__custom__";
       custom.value = state.ttSource;
       custom.hidden = false;
     } else {
-      sel.value = TT_SOURCE_FAVORITES;
+      sel.value = favValue;
       custom.value = "";
       custom.hidden = true;
     }
     return;
   }
 
-  $("ttTargetBlock").hidden = false;
-  $("nameBlock").hidden = state.ttTargetMode !== "new";
+  const hasTarget = state.route === "tt" || state.route === "ss";
+  // ss: el destino por defecto es "Crear playlist nueva…" (el destino
+  // nunca modifica favoritos); el modo "favorites" no existe en ese par.
+  if (state.route === "ss" && state.ttTargetMode === "favorites") {
+    state.ttTargetMode = "new";
+    state.ttTargetName = "";
+  }
+  $("ttTargetBlock").hidden = !hasTarget;
+  $("nameBlock").hidden = hasTarget
+    ? state.ttTargetMode !== "new"
+    : isNameDestinationRoute(state.route);
   $("nameHint").textContent =
     "La playlist se crea nueva en la cuenta destino al sincronizar.";
   updateTtTargetHint();
-  if (!state.ttSourcePlaylists || !state.ttTargetPlaylists) {
+  if (!state.ttSourcePlaylists || (hasTarget && !state.ttTargetPlaylists)) {
     // Sin listas aún: restaurar solo lo posible y disparar la carga.
     const tgtVal = ttTargetSelectValue();
     $("ttTargetSelect").value = ttSelectHasOption($("ttTargetSelect"), tgtVal)
       ? tgtVal
-      : TT_SOURCE_FAVORITES;
-    if (!state.ttListsError) loadTidalLists();
+      : state.route === "ss" ? "__new__" : TT_SOURCE_FAVORITES;
+    if (!state.ttListsError) loadAccountLists();
     return;
   }
   populateTtSelects();
@@ -150,19 +206,19 @@ function renderTtSelects() {
   updateTtTargetHint();
 }
 
-/* Rellena los selects de origen/destino con las listas reales de ambas
-   cuentas (favoritos primero, luego playlists, luego la opción manual). */
+/* Rellena los selects de origen/destino con las listas reales (favoritos
+   primero, luego playlists, luego la opción manual). El destino de ss no
+   ofrece "favoritos": solo playlists existentes o crear nueva. */
 function populateTtSelects() {
   const src = $("ttSourceSelect");
   const tgt = $("ttTargetSelect");
   const srcFav = state.ttSourcePlaylists.find((p) => p.isFavorites);
+  const favValue = sourceFavoritesValue(state.route);
 
   src.innerHTML = "";
   const favOpt = document.createElement("option");
-  favOpt.value = TT_SOURCE_FAVORITES;
-  favOpt.textContent = srcFav
-    ? `Mis favoritos (${srcFav.count.toLocaleString("es-ES")} canciones)`
-    : "Mis favoritos";
+  favOpt.value = favValue;
+  favOpt.textContent = favoritesOptionLabel(state.route, srcFav);
   src.appendChild(favOpt);
   state.ttSourcePlaylists.forEach((p) => {
     if (p.isFavorites) return;
@@ -177,10 +233,12 @@ function populateTtSelects() {
   src.appendChild(customOpt);
 
   tgt.innerHTML = "";
-  const favOptT = document.createElement("option");
-  favOptT.value = TT_SOURCE_FAVORITES;
-  favOptT.textContent = "Mis favoritos";
-  tgt.appendChild(favOptT);
+  if (state.route !== "ss") {
+    const favOptT = document.createElement("option");
+    favOptT.value = TT_SOURCE_FAVORITES;
+    favOptT.textContent = "Mis favoritos";
+    tgt.appendChild(favOptT);
+  }
   state.ttTargetPlaylists.forEach((p) => {
     if (p.isFavorites) return;
     const opt = document.createElement("option");
@@ -194,8 +252,8 @@ function populateTtSelects() {
   tgt.appendChild(newOpt);
 }
 
-/* Invalida la caché de listas tt: la próxima visita a la pantalla 2
-   (o un loadTidalLists(force)) relee las playlists reales. Sin esto una
+/* Invalida la caché de listas: la próxima visita a la pantalla 2
+   (o un loadAccountLists(force)) relee las playlists reales. Sin esto una
    playlist creada o renombrada en la cuenta destino no aparecería en el
    select hasta reiniciar la app. */
 function invalidateTtLists() {
@@ -203,26 +261,39 @@ function invalidateTtLists() {
   state.ttTargetPlaylists = null;
 }
 
-/* Carga en paralelo las playlists reales de las dos cuentas de la copia.
+/* Cuentas reales a listar según la ruta:
+   tt → Tidal source/target; ss → Spotify source/target;
+   ts/ty → la cuenta única de Tidal (".session.yml"). */
+function accountListCalls(route) {
+  if (route === "ss") return [adapter.listSpotify("source"), adapter.listSpotify("target")];
+  if (route === "ts" || route === "ty") return [adapter.listTidalPlaylists("single")];
+  return [adapter.listTidalPlaylists("source"), adapter.listTidalPlaylists("target")];
+}
+
+/* Carga en paralelo las playlists reales de las cuentas de la copia.
    Al terminar puebla los selects; en error muestra la línea de reintento.
    Con force=true ignora la caché (botón "Actualizar listas"). */
-async function loadTidalLists(force) {
+async function loadAccountLists(force) {
   if (state.ttListsLoading) return;
   if (force) invalidateTtLists();
-  if (state.ttSourcePlaylists && state.ttTargetPlaylists) return;
+  const hasTarget = state.route === "tt" || state.route === "ss";
+  if (state.ttSourcePlaylists && (!hasTarget || state.ttTargetPlaylists)) return;
   state.ttListsLoading = true;
   state.ttListsError = false;
   const errEl = $("ttListsError");
   errEl.hidden = true;
+  const label = state.route === "ss" ? "Spotify" : "Tidal";
   try {
-    const [src, tgt] = await Promise.all([
-      adapter.listTidalPlaylists("source"),
-      adapter.listTidalPlaylists("target"),
-    ]);
-    if (!src.ok) throw new Error(src.error || "no se pudo listar la cuenta origen");
-    if (!tgt.ok) throw new Error(tgt.error || "no se pudo listar la cuenta destino");
-    state.ttSourcePlaylists = src.items;
-    state.ttTargetPlaylists = tgt.items;
+    const results = await Promise.all(accountListCalls(state.route));
+    const [srcRes, tgtRes] = results;
+    if (!srcRes.ok) throw new Error(srcRes.error || "no se pudo listar la cuenta origen");
+    state.ttSourcePlaylists = srcRes.items;
+    if (hasTarget) {
+      if (!tgtRes.ok) throw new Error(tgtRes.error || "no se pudo listar la cuenta destino");
+      state.ttTargetPlaylists = tgtRes.items;
+    } else {
+      state.ttTargetPlaylists = null;
+    }
     populateTtSelects();
     restoreTtSourceSelection();
     $("ttTargetSelect").value = ttTargetSelectValue();
@@ -232,8 +303,8 @@ async function loadTidalLists(force) {
     errEl.hidden = false;
     $("ttListsErrorText").textContent =
       (e && e.message)
-        ? `No se pudieron cargar tus playlists de Tidal: ${e.message}`
-        : "No se pudieron cargar tus playlists de Tidal. Revisa la conexión de las cuentas o vuelve a conectarlas.";
+        ? `No se pudieron cargar tus playlists de ${label}: ${e.message}`
+        : `No se pudieron cargar tus playlists de ${label}. Revisa la conexión de las cuentas o vuelve a conectarlas.`;
   } finally {
     state.ttListsLoading = false;
     updateDock();
@@ -469,20 +540,20 @@ $("ttTargetSelect").addEventListener("change", (e) => {
   updateDock();
 });
 
-/* Reintento de la carga de listas tt tras un error (real). */
+/* Reintento de la carga de listas tras un error (real). */
 $("btnRetryTtLists").addEventListener("click", () => {
-  if (REAL && state.route === "tt") loadTidalLists(true);
+  if (REAL && isAccountSourceRoute(state.route)) loadAccountLists(true);
 });
 
-/* Refresco manual de las listas tt (real): una playlist creada o
+/* Refresco manual de las listas (real): una playlist creada o
    renombrada en la cuenta destino se ve sin reiniciar la app. */
 $("btnRefreshTtLists").addEventListener("click", () => {
-  if (!REAL || state.route !== "tt" || state.ttListsLoading) return;
+  if (!REAL || !isAccountSourceRoute(state.route) || state.ttListsLoading) return;
   const btn = $("btnRefreshTtLists");
   const prev = btn.textContent;
   btn.disabled = true;
   btn.textContent = "Actualizando…";
-  loadTidalLists(true).then(() => {
+  loadAccountLists(true).then(() => {
     btn.disabled = false;
     btn.textContent = prev;
   });

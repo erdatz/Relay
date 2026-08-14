@@ -48,6 +48,19 @@ def _build_parser() -> argparse.ArgumentParser:
         help="list the current user's Spotify playlists (one per line) and exit",
     )
     parser.add_argument(
+        "--spotify-cache-file",
+        metavar="PATH",
+        default=None,
+        help="Spotify token cache file to open the session from (per-account "
+        "sessions use this; default: .cache-<username> from config)",
+    )
+    parser.add_argument(
+        "--include-liked",
+        action="store_true",
+        help="with --spotify-list, also emit the Liked Songs pseudo-playlist "
+        "as a favorites event first",
+    )
+    parser.add_argument(
         "--spotify-playlists",
         nargs="+",
         metavar="PLAYLIST_ID",
@@ -100,6 +113,84 @@ def _build_parser() -> argparse.ArgumentParser:
         metavar="PATH",
         default=".session.yml",
         help="Tidal session file to list playlists from (default: .session.yml)",
+    )
+
+    # Spotify → Spotify (two accounts)
+    parser.add_argument(
+        "--spotify-copy-playlist",
+        metavar="SOURCE",
+        help=(
+            "copy Liked Songs (or a playlist by id) between two Spotify "
+            "accounts using --spotify-copy-source-file/--spotify-copy-target-file"
+        ),
+    )
+    parser.add_argument(
+        "--spotify-copy-source-file",
+        metavar="PATH",
+        default=".cache-spotify-source",
+        help="source account Spotify token cache file (default: .cache-spotify-source)",
+    )
+    parser.add_argument(
+        "--spotify-copy-target-file",
+        metavar="PATH",
+        default=".cache-spotify-target",
+        help="target account Spotify token cache file (default: .cache-spotify-target)",
+    )
+    parser.add_argument(
+        "--spotify-copy-target-name",
+        metavar="NAME",
+        help="destination playlist name (reused if it exists, created otherwise)",
+    )
+    parser.add_argument(
+        "--spotify-copy-target-existing",
+        metavar="PLAYLIST_ID",
+        help="add to an existing destination playlist by id instead of by name",
+    )
+
+    # Tidal / YT Music → Spotify
+    parser.add_argument(
+        "--to-spotify-source",
+        metavar="SOURCE",
+        choices=["tidal", "ytmusic"],
+        help="source service of a Tidal → Spotify or YT Music → Spotify sync",
+    )
+    parser.add_argument(
+        "--to-spotify-playlist",
+        metavar="PLAYLIST_ID_OR_NAME",
+        help="source playlist (Tidal name or YT Music id) for the to-Spotify sync",
+    )
+    parser.add_argument(
+        "--to-spotify-liked",
+        action="store_true",
+        help="sync the source's liked songs instead of a named playlist",
+    )
+    parser.add_argument(
+        "--to-spotify-target-name",
+        metavar="NAME",
+        help="destination Spotify playlist name (reused if it exists, created otherwise)",
+    )
+
+    # Tidal / Spotify → YT Music
+    parser.add_argument(
+        "--to-ytmusic-source",
+        metavar="SOURCE",
+        choices=["tidal", "spotify"],
+        help="source service of a Tidal → YT Music or Spotify → YT Music sync",
+    )
+    parser.add_argument(
+        "--to-ytmusic-playlist",
+        metavar="PLAYLIST_ID_OR_NAME",
+        help="source playlist (Tidal name or Spotify id) for the to-YT Music sync",
+    )
+    parser.add_argument(
+        "--to-ytmusic-liked",
+        action="store_true",
+        help="sync the source's liked songs instead of a named playlist",
+    )
+    parser.add_argument(
+        "--to-ytmusic-target-name",
+        metavar="NAME",
+        help="destination YT Music playlist name (reused if it exists, created otherwise)",
     )
 
     # YouTube Music flags
@@ -243,6 +334,27 @@ def main() -> None:
         from .commands.tidal_copy import run_tidal_copy
 
         run_tidal_copy(ctx)
+        return
+
+    # --- Spotify → Spotify two-account copy ---------------------------------
+    if args.spotify_copy_playlist:
+        from .commands.spotify_copy import run_spotify_copy
+
+        run_spotify_copy(ctx)
+        return
+
+    # --- Tidal / YT Music → Spotify -----------------------------------------
+    if args.to_spotify_playlist or args.to_spotify_liked:
+        from .commands.to_spotify_sync import run_to_spotify_sync
+
+        run_to_spotify_sync(ctx)
+        return
+
+    # --- Tidal / Spotify → YT Music -----------------------------------------
+    if args.to_ytmusic_playlist or args.to_ytmusic_liked:
+        from .commands.to_ytmusic_sync import run_to_ytmusic_sync
+
+        run_to_ytmusic_sync(ctx)
         return
 
     # --- Spotify: list playlists (st route source picker) --------------------

@@ -14,6 +14,24 @@ describe('demo-data', () => {
     expect(list[0]).toMatchObject({ id: 'yt-liked', name: 'Me gusta', liked: true });
   });
 
+  it('playlistsFor mapea por servicio ORIGEN: ys → YT, ts/ty/tt → Tidal', () => {
+    expect(DemoData.playlistsFor('ys')[0]).toMatchObject({ id: 'yt-liked' });
+    expect(DemoData.playlistsFor('sy')[0]).toMatchObject({ id: 'fav' });
+    expect(DemoData.playlistsFor('ss')[0]).toMatchObject({ id: 'fav' });
+    expect(DemoData.playlistsFor('ts')[0]).toMatchObject({ id: 't-fav', isFavorites: true });
+    expect(DemoData.playlistsFor('ty')[0]).toMatchObject({ id: 't-fav', isFavorites: true });
+    expect(DemoData.playlistsFor('tt')[0]).toMatchObject({ id: 't-fav', isFavorites: true });
+  });
+
+  it('PLAYLISTS_TIDAL expone favoritos primero con isFavorites', () => {
+    expect(DemoData.PLAYLISTS_TIDAL[0]).toMatchObject({
+      id: 't-fav',
+      name: 'Mis favoritos',
+      count: 342,
+      isFavorites: true,
+    });
+  });
+
   it('TIDAL_FAVORITES es el número de favoritos demo', () => {
     expect(DemoData.TIDAL_FAVORITES).toBe(342);
   });

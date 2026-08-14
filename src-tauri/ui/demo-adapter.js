@@ -58,13 +58,17 @@
       exportOpen: () => Promise.resolve(),
       readNotFound: () => Promise.resolve({ lines: [] }),
 
-      // Listados con datos de ejemplo
+      // Listados con datos de ejemplo (account: source/target/single —
+      // el demo devuelve las mismas listas para cualquier cuenta).
       listYtmusic: () => Promise.resolve({ ok: true, items: demoData.PLAYLISTS_YT }),
       listSpotify: () => Promise.resolve({ ok: true, items: demoData.PLAYLISTS_SPOTIFY }),
       listTidalPlaylists: () =>
         Promise.resolve({
           ok: true,
-          items: [{ isFavorites: true, count: demoData.TIDAL_FAVORITES }],
+          items: [
+            { isFavorites: true, count: demoData.TIDAL_FAVORITES },
+            ...(demoData.PLAYLISTS_TIDAL || []).filter((p) => !p.isFavorites),
+          ],
         }),
 
       // Ventana: no hay ventana nativa en el prototipo.

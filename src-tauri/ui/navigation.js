@@ -5,8 +5,12 @@
    (updateDock); los renderers de cada pantalla viven en sus
    propios módulos (render-*).
 
+   Las rutas se modelan como pares origen→destino entre
+   {spotify, ytmusic, tidal}; el id corto de cada par es el
+   contrato que entiende el shell (st/yt/tt/ss/ts/ys/ty/sy).
+
    Dependencias por globals: $, state, REAL, TT_SOURCE_FAVORITES,
-   Selection, SyncRequest, DemoData, screens/stepNavs/routeTiles
+   Selection, SyncRequest, DemoData, screens/stepNavs/pickerOptions
    (dom.js), render-select (renderSelect), render-results
    (renderResults), modals (openReview/closeReview), render-sync
    (startSync).
@@ -14,64 +18,63 @@
 
 "use strict";
 
-/* ---------- Rutas disponibles (espejo de las capacidades del CLI) ---------- */
-const ROUTES = {
-  st: {
-    label: "Spotify → Tidal",
-    connect: ["spotify", "tidal"],
-    connectSub: "Conecta Spotify y Tidal para continuar.",
-    selectTitle: "Elige qué mover",
-    selectSub: "Selecciona las playlists de Spotify que quieres copiar a Tidal. Los favoritos cuentan como una playlist.",
-    syncSub: "Creando tus playlists en Tidal",
-    step2: "Seleccionar",
-  },
-  yt: {
-    label: "YouTube Music → Tidal",
-    connect: ["ytmusic", "tidal"],
-    connectSub: "Conecta YouTube Music y Tidal para continuar.",
-    selectTitle: "Elige qué mover",
-    selectSub: "Selecciona las playlists de YouTube Music que quieres copiar a Tidal. Tus Me gusta cuentan como una playlist.",
-    syncSub: "Creando tus playlists en Tidal",
-    step2: "Seleccionar",
-  },
-  tt: {
-    label: "Tidal → Tidal",
-    connect: ["tidalSource", "tidalTarget"],
-    connectSub: "Conecta la cuenta origen y la cuenta destino de Tidal para continuar.",
-    selectTitle: "Configura la copia",
-    selectSub: "Elige qué playlist de la cuenta origen copiar a la cuenta destino. Los favoritos cuentan como una playlist.",
-    syncSub: "Copiando entre cuentas Tidal",
-    step2: "Configurar",
-  },
-};
+/* Rutas y taxonomía viven en route-model.js (módulo puro con tests);
+   acá solo se consumen. */
+const ROUTES = RouteModel.ROUTES;
 
 /* ---------- Ruta ---------- */
 function selectRoute(route) {
   if (!ROUTES[route]) return;
+  if (state.route !== route) {
+    // Cada par tiene su propia selección: al cambiar de ruta se resetea
+    // el origen al sentinel del servicio (evita que una selección de
+    // Tidal viaje a un par de Spotify).
+    state.ttSource = RouteModel.sourceSentinel(route);
+    state.ttTargetMode = "favorites";
+    state.ttTargetName = "";
+    state.selected = new Set();
+  }
   state.route = route;
 
-  routeTiles.forEach((tile) => {
-    const on = tile.dataset.route === route;
-    tile.classList.toggle("is-selected", on);
-    tile.setAttribute("aria-checked", String(on));
+  const meta = ROUTES[route];
+  pickerOptions.forEach((btn) => {
+    const side = btn.dataset.pickerOption;
+    const on = (side === "source" ? meta.source : meta.target) === btn.dataset.service;
+    btn.classList.toggle("is-selected", on);
+    btn.setAttribute("aria-checked", String(on));
+    // Par inválido (YouTube → YouTube): solo el botón de DESTINO de
+    // YouTube se deshabilita cuando el origen ya es YouTube. Los
+    // orígenes nunca se deshabilitan (siempre hay un destino válido).
+    const invalid =
+      side === "target" &&
+      btn.dataset.service === "ytmusic" &&
+      meta.source === "ytmusic";
+    btn.disabled = invalid;
+    if (invalid) btn.setAttribute("aria-disabled", "true");
+    else btn.removeAttribute("aria-disabled");
   });
 
-  // Ruta tt (Tidal → Tidal): dos cuentas Tidal (origen/destino);
-  // st/yt: la tarjeta Tidal única para .session.yml.
-  const isTt = route === "tt";
+  // Tarjetas de conexión visibles según el par. La tarjeta "única" de
+  // un servicio aparece cuando el par la usa; las cuentas source/target
+  // solo en los pares entre dos cuentas del mismo servicio (tt/ss).
   const show = (id, on) => ($(id).hidden = !on);
-  show("cardSpotify", route === "st");
-  show("cardYouTube", route === "yt");
-  show("cardTidal", !isTt);
-  show("cardTidalSource", isTt);
-  show("cardTidalTarget", isTt);
+  const needs = (name) => meta.connect.includes(name);
+  show("cardSpotify", needs("spotify"));
+  show("cardYouTube", needs("ytmusic"));
+  show("cardTidal", needs("tidal"));
+  show("cardTidalSource", needs("tidalSource"));
+  show("cardTidalTarget", needs("tidalTarget"));
+  show("cardSpotifySource", needs("spotifySource"));
+  show("cardSpotifyTarget", needs("spotifyTarget"));
 
-  $("chipSpotify").hidden = route !== "st";
-  $("chipYouTube").hidden = route !== "yt";
+  $("chipSpotify").hidden = route !== "st" && route !== "sy" && route !== "ts" && route !== "ys";
+  $("chipYouTube").hidden = route !== "yt" && route !== "ys" && route !== "ty" && route !== "sy";
+  $("chipTidal").hidden = route !== "st" && route !== "yt" && route !== "ts" && route !== "ty";
 
-  $("connectGrid").classList.toggle("connect-grid--single", route === "tt");
-  $("connectSub").textContent = ROUTES[route].connectSub;
-  $("stepperLabel2").textContent = ROUTES[route].step2;
+  const twoAccounts = route === "tt" || route === "ss";
+  $("connectGrid").classList.toggle("connect-grid--single", twoAccounts);
+  $("connectSub").textContent = meta.connectSub;
+  $("stepperLabel2").textContent = meta.step2;
 
   updateDock();
 }
@@ -108,8 +111,27 @@ function goTo(step) {
   }
 }
 
+/* Rutas que usan el selector de cuenta origen/destino (tt/ss) o el
+   selector de una sola playlist de la cuenta única (ts/ty). */
+function isAccountSourceRoute(route) {
+  return route === "tt" || route === "ss" || route === "ts" || route === "ty";
+}
+
+/* Rutas que copian playlist a playlist por nombre (destino "nueva"). */
+function isNameDestinationRoute(route) {
+  return route === "ts" || route === "ys" || route === "ty" || route === "sy";
+}
+
 function needConnected() {
-  return ROUTES[state.route].connect.every((s) => state.connected[s]);
+  const meta = ROUTES[state.route];
+  const accountsOk = meta.connect.every((s) => state.connected[s]);
+  if (!accountsOk) return false;
+  // YouTube como destino exige la conexión MANUAL (request headers):
+  // el OAuth oficial es de solo lectura y no puede crear playlists.
+  if (meta.target === "ytmusic") {
+    return state.ytmusicMode === "legacy";
+  }
+  return true;
 }
 
 function renderSelectionSummary() {
@@ -136,14 +158,18 @@ function renderSelectionSummary() {
     text = `${summary.playlists} ${summary.playlists === 1 ? "playlist" : "playlists"} · ${songs}`;
   }
   $("selectionSummaryText").textContent = text;
-  $("selectionSummary").hidden = state.route === "tt" ? false : (REAL && state.route === "st" ? false : $("selectTools").hidden && state.selected.size === 0);
+  $("selectionSummary").hidden = isAccountSourceRoute(state.route) ? false : (REAL && state.route === "st" ? false : $("selectTools").hidden && state.selected.size === 0);
 }
 
 function reviewScopeReady() {
-  if (state.route === "tt") {
+  if (isAccountSourceRoute(state.route)) {
     if ($("ttSourceSelect").value === "__custom__" && !state.ttSource.trim()) return false;
-    // Destino: favoritos y playlist existente no piden nombre; solo
-    // "Crear playlist nueva…" (y la demo) lo exigen.
+    if (isNameDestinationRoute(state.route)) {
+      // ts/ty: destino por nombre obligatorio.
+      return Boolean(state.playlistName.trim());
+    }
+    // tt/ss: destino favoritos o playlist existente no piden nombre;
+    // solo "Crear playlist nueva…" (y la demo) lo exigen.
     if (REAL && state.ttTargetMode !== "new") return true;
     return Boolean(state.playlistName.trim());
   }
@@ -152,6 +178,9 @@ function reviewScopeReady() {
     if (state.stMode === "playlists") return state.selected.size > 0;
     if (state.stMode === "all" || state.stMode === "favorites") return true;
     return false;
+  }
+  if (state.route === "yt" || state.route === "ys" || state.route === "sy") {
+    return state.selected.size > 0;
   }
   return state.selected.size > 0;
 }
@@ -169,21 +198,23 @@ function updateDock() {
     back.hidden = true;
     next.hidden = false;
     next.textContent = "Continuar";
+    const ytManualNeeded = ROUTES[state.route].target === "ytmusic" && state.ytmusicMode === "official";
     next.disabled = !needConnected();
-    hint.textContent = needConnected() ? "Todo listo para continuar" : "Conecta las cuentas para continuar";
+    hint.textContent = ytManualNeeded
+      ? "Las rutas hacia YouTube Music necesitan la conexión manual (request headers)"
+      : needConnected()
+        ? "Todo listo para continuar"
+        : "Conecta las cuentas para continuar";
   } else if (state.step === 2) {
     back.hidden = false;
     next.hidden = false;
     next.textContent = "Continuar";
-    if (state.route === "tt") {
+    if (isAccountSourceRoute(state.route)) {
       // Origen: sentinel de favoritos por defecto; si eligió "Otra
       // playlist…" debe escribir el nombre para poder continuar.
-      // Destino: solo el modo "Crear playlist nueva…" (y la demo)
-      // requiere nombre; favoritos/playlist existente no (F2).
       const customActive = $("ttSourceSelect").value === "__custom__";
-      const needName = !REAL || state.ttTargetMode === "new";
-      const noName = needName && !state.playlistName.trim();
       const noSource = customActive && !state.ttSource.trim();
+      const noName = (isNameDestinationRoute(state.route) || !REAL || state.ttTargetMode === "new") && !state.playlistName.trim();
       next.disabled = noSource || noName;
       hint.textContent = noSource
         ? "Escribe el nombre de la playlist en la cuenta origen"
@@ -230,8 +261,19 @@ function updateDock() {
 }
 
 /* ---------- Listeners de navegación ---------- */
-routeTiles.forEach((tile) => {
-  tile.addEventListener("click", () => selectRoute(tile.dataset.route));
+pickerOptions.forEach((btn) => {
+  btn.addEventListener("click", () => {
+    const side = btn.dataset.pickerOption;
+    const service = btn.dataset.service;
+    const otherSide = side === "source" ? "target" : "source";
+    const partner = pickerOptions.find(
+      (b) => b.dataset.pickerOption === otherSide && b.classList.contains("is-selected")
+    );
+    const source = side === "source" ? service : partner ? partner.dataset.service : null;
+    const target = side === "target" ? service : partner ? partner.dataset.service : null;
+    const route = RouteModel.routeFor(source, target);
+    if (route) selectRoute(route);
+  });
 });
 
 /* Stepper navegable hacia atrás (nunca durante la sincronización:
@@ -253,8 +295,8 @@ $("btnNext").addEventListener("click", () => {
     state.played = false;
     state.cancelRequested = false;
     // El usuario pudo crear playlists nuevas en la cuenta destino
-    // después de la sync: releer las listas tt al volver a elegir.
-    if (REAL && state.route === "tt") invalidateTtLists();
+    // después de la sync: releer las listas al volver a elegir.
+    if (REAL && (state.route === "tt" || state.route === "ss" || state.route === "ts" || state.route === "ty")) invalidateTtLists();
     goTo(2);
   }
 });

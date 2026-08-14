@@ -81,7 +81,7 @@
 
       // Listado real de playlists
       listYtmusic: () => invoke("list_ytmusic"),
-      listSpotify: () => invoke("list_spotify"),
+      listSpotify: (account) => invoke("list_spotify", { account: account || null }),
       listTidalPlaylists: (account) => invoke("list_tidal_playlists", { account }),
 
       // Ventana

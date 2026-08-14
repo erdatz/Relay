@@ -17,19 +17,34 @@ const SERVICES = {
   tidal:   { btn: "btnConnectTidal",   logout: "btnLogoutTidal",   card: "cardTidal",   state: "stateTidal",   chip: "chipTidal",   label: "Conectar con Tidal" },
   tidalSource: { btn: "btnConnectTidalSource", logout: "btnLogoutTidalSource", card: "cardTidalSource", state: "stateTidalSource", chip: "chipTidal", label: "Conectar cuenta origen" },
   tidalTarget: { btn: "btnConnectTidalTarget", logout: "btnLogoutTidalTarget", card: "cardTidalTarget", state: "stateTidalTarget", chip: "chipTidal", label: "Conectar cuenta destino" },
+  spotifySource: { btn: "btnConnectSpotifySource", logout: "btnLogoutSpotifySource", card: "cardSpotifySource", state: "stateSpotifySource", chip: "chipSpotify", label: "Conectar cuenta origen" },
+  spotifyTarget: { btn: "btnConnectSpotifyTarget", logout: "btnLogoutSpotifyTarget", card: "cardSpotifyTarget", state: "stateSpotifyTarget", chip: "chipSpotify", label: "Conectar cuenta destino" },
 };
 
 const CONNECTED_LABEL = "Conectar de nuevo"; // el botón siempre permite re-autenticar
 
+/* Servicio + cuenta para el bridge de auth (los flujos entre cuentas
+   usan sesiones/caches por cuenta: tt → Tidal source/target, ss →
+   Spotify source/target). */
+function authAccountFor(name) {
+  if (name === "tidalSource") return { service: "tidal", account: "source" };
+  if (name === "tidalTarget") return { service: "tidal", account: "target" };
+  if (name === "spotifySource") return { service: "spotify", account: "source" };
+  if (name === "spotifyTarget") return { service: "spotify", account: "target" };
+  return { service: name, account: null };
+}
+
 function refreshChips() {
-  // La ruta tt comparte el chip Tidal: solo enciende si AMBAS cuentas
-  // de la copia están conectadas; st/yt usan la sesión única.
-  const tt = state.connected.tidalSource && state.connected.tidalTarget;
-  $("chipTidal").classList.toggle("is-on", state.connected.tidal || tt);
-  $("chipSpotify").classList.toggle("is-on", state.connected.spotify);
+  // Los pares entre dos cuentas (tt/ss) comparten el chip del servicio:
+  // solo enciende si AMBAS cuentas están conectadas.
+  const tidalPair = state.connected.tidalSource && state.connected.tidalTarget;
+  const spotifyPair = state.connected.spotifySource && state.connected.spotifyTarget;
+  $("chipTidal").classList.toggle("is-on", state.connected.tidal || tidalPair);
+  $("chipSpotify").classList.toggle("is-on", state.connected.spotify || spotifyPair);
   $("chipYouTube").classList.toggle("is-on", state.connected.ytmusic);
   accountStrip.hidden = !(
-    state.connected.spotify || state.connected.ytmusic ||
+    state.connected.spotify || state.connected.spotifySource || state.connected.spotifyTarget ||
+    state.connected.ytmusic ||
     state.connected.tidal || state.connected.tidalSource || state.connected.tidalTarget
   );
 }
@@ -127,6 +142,10 @@ function applyEnvToConnect() {
   if (envState.spotifyToken) markConnected("spotify", sessionLabel);
   else if (envState.spotifyOk) markConfigured("spotify", "Configurado, sin sesión");
   else markDisconnected("spotify");
+  if (envState.spotifySource) markConnected("spotifySource", sessionLabel);
+  else markDisconnected("spotifySource");
+  if (envState.spotifyTarget) markConnected("spotifyTarget", sessionLabel);
+  else markDisconnected("spotifyTarget");
   if (envState.tidalSession) markConnected("tidal", sessionLabel);
   else markDisconnected("tidal");
   if (envState.tidalSource) markConnected("tidalSource", sessionLabel);
@@ -134,11 +153,16 @@ function applyEnvToConnect() {
   if (envState.tidalTarget) markConnected("tidalTarget", sessionLabel);
   else markDisconnected("tidalTarget");
   if (envState.ytmusicOk) {
+    state.ytmusicMode = envState.ytmusicMode === "official" ? "official" : "legacy";
     markConnected(
       "ytmusic",
       envState.ytmusicMode === "official" ? "Conectado con Google" : "Conexión manual"
     );
-  } else markDisconnected("ytmusic");
+  } else {
+    state.ytmusicMode = null;
+    markDisconnected("ytmusic");
+  }
+  updateDock();
 
   // Sin diagnósticos de ingeniería en la UI: solo avisar si falta el CLI.
   const note = $("pageNote");
@@ -164,12 +188,12 @@ async function realAuth(name) {
     $("dockHint").textContent = SyncLog.cleanLogLine(line).slice(0, 80);
   });
 
-  // Cuentas de la copia (tt): auth:start("tidal", {account}) para que
-  // el shell abra .session_source.yml / .session_target.yml (D7).
-  const account = name === "tidalSource" ? "source" : name === "tidalTarget" ? "target" : null;
+  // Cuentas de la copia (tt/ss): auth:start(service, {account}) para que
+  // el shell abra la sesión/cache de la cuenta pedida (D7).
+  const { service, account } = authAccountFor(name);
   let res = null;
   try {
-    res = await adapter.authStart(account ? "tidal" : name, account ? { account } : undefined);
+    res = await adapter.authStart(service, account ? { account } : undefined);
   } catch (err) {
     res = { ok: false, error: (err && err.message) ? err.message : String(err) };
   } finally {
@@ -184,12 +208,14 @@ async function realAuth(name) {
 
   if (res.ok && envState) {
     const ok = name === "spotify" ? envState.spotifyOk || envState.spotifyToken
+      : name === "spotifySource" ? envState.spotifySource
+      : name === "spotifyTarget" ? envState.spotifyTarget
       : name === "tidal" ? envState.tidalSession
       : name === "tidalSource" ? envState.tidalSource
       : name === "tidalTarget" ? envState.tidalTarget
       : envState.ytmusicOk;
     if (ok) {
-      if (name === "tidalSource" || name === "tidalTarget") invalidateTtLists();
+      if (name === "tidalSource" || name === "tidalTarget" || name === "spotifySource" || name === "spotifyTarget") invalidateTtLists();
       markConnected(name, "Conectado");
       $("dockHint").textContent = "";
       return;
@@ -210,15 +236,14 @@ async function logoutProvider(name) {
     $("dockHint").textContent = "Sesión cerrada (demo)";
     return;
   }
-  const account = name === "tidalSource" ? "source" : name === "tidalTarget" ? "target" : null;
-  const service = account ? "tidal" : name;
+  const { service, account } = authAccountFor(name);
   let res;
   try {
     res = await adapter.authLogout(service, account ? { account } : undefined);
   } catch (err) {
     res = { ok: false, error: (err && err.message) ? err.message : String(err) };
   }
-  if (name === "tidalSource" || name === "tidalTarget") invalidateTtLists();
+  if (name === "tidalSource" || name === "tidalTarget" || name === "spotifySource" || name === "spotifyTarget") invalidateTtLists();
   await refreshEnv();
   applyEnvToConnect();
   $("dockHint").textContent = res.ok

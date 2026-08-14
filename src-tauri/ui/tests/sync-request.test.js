@@ -154,4 +154,74 @@ describe('buildSyncOptions', () => {
     });
     expect(options.source).toBe('Playlist de origen');
   });
+
+  it('ss destino nuevo: payload con source y targetName', () => {
+    const options = SyncRequest.buildSyncOptions({
+      ...base,
+      route: 'ss',
+      ttSource: 'Liked Songs',
+      ttTargetMode: 'new',
+      playlistName: 'Mi copia',
+    });
+    expect(options).toEqual({ source: 'Liked Songs', targetName: 'Mi copia' });
+  });
+
+  it('ss destino existente: payload con targetId', () => {
+    const options = SyncRequest.buildSyncOptions({
+      ...base,
+      route: 'ss',
+      ttSource: '37i9dQZF1DXcBWIGoYBM5M',
+      ttTargetMode: 'existing',
+      ttTargetName: 'pl-existente',
+    });
+    expect(options).toEqual({ source: '37i9dQZF1DXcBWIGoYBM5M', targetId: 'pl-existente' });
+  });
+
+  it('ts (Tidal → Spotify): source + targetName por defecto', () => {
+    const options = SyncRequest.buildSyncOptions({
+      ...base,
+      route: 'ts',
+      ttSource: 'Favorites / Tracks',
+      playlistName: '  Mis favoritos  ',
+    });
+    expect(options).toEqual({ source: 'Favorites / Tracks', targetName: 'Mis favoritos' });
+  });
+
+  it('ys (YT Music → Spotify): multi-select con playlists y targetName', () => {
+    const options = SyncRequest.buildSyncOptions({
+      ...base,
+      route: 'ys',
+      selected: new Set(['yt-liked', 'yt-mix1']),
+      playlistName: 'Playlist destino',
+    });
+    expect(options).toEqual({
+      mode: 'sync',
+      playlists: ['yt-liked', 'yt-mix1'],
+      targetName: 'Playlist destino',
+    });
+  });
+
+  it('ty (Tidal → YT Music): source sentinel', () => {
+    const options = SyncRequest.buildSyncOptions({
+      ...base,
+      route: 'ty',
+      ttSource: 'Favorites / Tracks',
+      playlistName: 'Mi lista YT',
+    });
+    expect(options).toEqual({ source: 'Favorites / Tracks', targetName: 'Mi lista YT' });
+  });
+
+  it('sy (Spotify → YT Music): multi-select con playlists', () => {
+    const options = SyncRequest.buildSyncOptions({
+      ...base,
+      route: 'sy',
+      selected: new Set(['37i9dQZF1DXcBWIGoYBM5M']),
+      playlistName: 'Mi lista YT',
+    });
+    expect(options).toEqual({
+      mode: 'sync',
+      playlists: ['37i9dQZF1DXcBWIGoYBM5M'],
+      targetName: 'Mi lista YT',
+    });
+  });
 });

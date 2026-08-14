@@ -59,7 +59,9 @@ pub fn build_tidal_list_args(account: Option<&str>) -> Vec<String> {
 
 /// Chequeo per-account del entorno (REQ-107/D8). `spotify_token` =
 /// existe algún `.cache-<username>` (spotipy); el viejo chequeo del
-/// directorio `.cache` estaba muerto (F8) y no cuenta.
+/// directorio `.cache` estaba muerto (F8) y no cuenta. Los caches por
+/// cuenta del flujo SS (`.cache-spotify-source` / `.cache-spotify-target`)
+/// se reportan por separado.
 #[derive(Debug, Default, Clone, Serialize)]
 pub struct SessionChecks {
     #[serde(rename = "tidalSource")]
@@ -70,6 +72,10 @@ pub struct SessionChecks {
     pub tidal_session: bool,
     #[serde(rename = "spotifyToken")]
     pub spotify_token: bool,
+    #[serde(rename = "spotifySource")]
+    pub spotify_source: bool,
+    #[serde(rename = "spotifyTarget")]
+    pub spotify_target: bool,
 }
 
 pub fn check_sessions(exists: impl Fn(&str) -> bool, dir_entries: &[String]) -> SessionChecks {
@@ -78,6 +84,8 @@ pub fn check_sessions(exists: impl Fn(&str) -> bool, dir_entries: &[String]) -> 
         tidal_target: exists(SESSION_TARGET),
         tidal_session: exists(SESSION_TIDAL),
         spotify_token: dir_entries.iter().any(|n| n.starts_with(".cache-")),
+        spotify_source: exists(crate::spotify::CACHE_SOURCE),
+        spotify_target: exists(crate::spotify::CACHE_TARGET),
     }
 }
 

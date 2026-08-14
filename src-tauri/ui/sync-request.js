@@ -29,7 +29,9 @@
      exacto del armado que hacía app.js: el modo reimport tiene
      prioridad en st; yt agrega targetName solo si hay nombre; tt
      distingue favorites-export (single-account) de la copia con
-     origen + destino. */
+     origen + destino; ss copia entre cuentas de Spotify (destino
+     existente por id o nuevo por nombre); ts/ys/ty/sy sincronizan
+     hacia un destino resuelto por nombre. */
   function buildSyncOptions({
     route,
     reimportName,
@@ -71,6 +73,38 @@
       return {
         mode: "favorites-export",
         playlistName: (shareFavoritesName || "").trim() || "Mis favoritos",
+      };
+    }
+
+    if (route === "ss") {
+      // Spotify → Spotify: origen (Me gusta o playlist) + destino
+      // existente (targetId) o nuevo por nombre (targetName).
+      const payload = {
+        source: ttSource || favoritesSentinel,
+      };
+      if (ttTargetMode === "existing") {
+        payload.targetId = ttTargetName || "";
+      } else {
+        payload.targetName = (playlistName || "").trim() || "Mis favoritos";
+      }
+      return payload;
+    }
+
+    // ts / ty: origen único (select de cuenta) + playlist destino por nombre.
+    if (route === "ts" || route === "ty") {
+      return {
+        source: ttSource || favoritesSentinel,
+        targetName: (playlistName || "").trim() || "Mis favoritos",
+      };
+    }
+
+    // ys / sy: multi-select de playlists + playlist destino por nombre
+    // (el shell arma un job por playlist).
+    if (route === "ys" || route === "sy") {
+      return {
+        mode: "sync",
+        playlists: [...selected],
+        targetName: (playlistName || "").trim() || "Mis favoritos",
       };
     }
 

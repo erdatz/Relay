@@ -182,10 +182,17 @@ async fn auth_start_inner(
         return busy_result();
     }
     let (module, args) = match service.as_str() {
-        "spotify" => (
-            "spotify_to_tidal.scripts.auth_desktop",
-            vec!["spotify".to_string()],
-        ),
+        "spotify" => {
+            let mut args = vec!["spotify".to_string()];
+            if let Some(account) = options.as_ref().and_then(|o| o.account.as_deref()) {
+                if let Some(cache) = crate::spotify::cache_file_for_account(Some(account)) {
+                    // Cuenta source/target del flujo SS: cache propio.
+                    args.push("--cache-file".to_string());
+                    args.push(cache.to_string());
+                }
+            }
+            ("spotify_to_tidal.scripts.auth_desktop", args)
+        }
         "tidal" => (
             "spotify_to_tidal.scripts.auth_desktop",
             vec![
@@ -768,6 +775,7 @@ async fn run_list(
 pub async fn list_spotify(
     app: AppHandle,
     state: State<'_, AppState>,
+    account: Option<String>,
 ) -> Result<ListResult, String> {
     let _ = &app;
     if process_busy(&state) {
@@ -777,7 +785,11 @@ pub async fn list_spotify(
             items: None,
         });
     }
-    let args = state.runner.module_args("spotify_to_tidal", &["--spotify-list".to_string()]);
+    // account: None = cuenta única (flujos st/ts/sy); "source"/"target" =
+    // cuentas del flujo SS (cache propio + favoritos primero).
+    let args = state
+        .runner
+        .module_args("spotify_to_tidal", &crate::spotify::build_spotify_list_args(account.as_deref()));
     let (result, lines) = run_list(&state, &args, HashMap::new(), 3 * 60 * 1000).await;
     if !result.ok {
         return Ok(list_failure(&lines, &result));
@@ -831,7 +843,7 @@ pub async fn list_tidal_playlists(
     account: String,
 ) -> Result<ListResult, String> {
     let _ = &app;
-    if account != "source" && account != "target" {
+    if account != "source" && account != "target" && account != "single" {
         return Ok(ListResult {
             ok: false,
             error: Some("Cuenta inválida".to_string()),

@@ -71,10 +71,12 @@ describe('createRelayAdapter', () => {
     expect(calls).toContainEqual({ cmd: 'list_tidal_playlists', args: { account: 'target' } });
   });
 
-  it('listSpotify y listYtmusic se invocan sin args', async () => {
+  it('listSpotify acepta cuenta opcional; listYtmusic sin args', async () => {
     await adapter.listSpotify();
+    await adapter.listSpotify('source');
     await adapter.listYtmusic();
-    expect(calls).toContainEqual({ cmd: 'list_spotify', args: undefined });
+    expect(calls).toContainEqual({ cmd: 'list_spotify', args: { account: null } });
+    expect(calls).toContainEqual({ cmd: 'list_spotify', args: { account: 'source' } });
     expect(calls).toContainEqual({ cmd: 'list_ytmusic', args: undefined });
   });
 

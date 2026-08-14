@@ -8,6 +8,12 @@ const demoData = {
     { id: 'chill', name: 'Chill Focus', count: 84 },
   ],
   PLAYLISTS_YT: [{ id: 'yt-liked', name: 'Me gusta', count: 213, liked: true }],
+  PLAYLISTS_TIDAL: [
+    { id: 't-fav', name: 'Mis favoritos', count: 342, isFavorites: true },
+    { id: 't-chill', name: 'Chill Vibes', count: 64 },
+    { id: 't-workout', name: 'Workout Mix', count: 51 },
+    { id: 't-90s', name: '90s Classics', count: 96 },
+  ],
 };
 const SENTINEL = 'Favorites / Tracks';
 const create = (overrides = {}) =>
@@ -48,10 +54,11 @@ describe('createDemoAdapter', () => {
     expect(res.items).toHaveLength(1);
   });
 
-  it('listTidalPlaylists devuelve solo la entrada de favoritos', async () => {
+  it('listTidalPlaylists devuelve favoritos y playlists demo', async () => {
     const res = await create().listTidalPlaylists('source');
     expect(res.ok).toBe(true);
-    expect(res.items).toEqual([{ isFavorites: true, count: 342 }]);
+    expect(res.items[0]).toEqual({ isFavorites: true, count: 342 });
+    expect(res.items.length).toBe(4);
   });
 
   it('readNotFound devuelve líneas vacías', async () => {

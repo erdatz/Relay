@@ -4,7 +4,7 @@
    - $ (getElementById),
    - REDUCED (prefers-reduced-motion),
    - TT_SOURCE_FAVORITES (sentinel de favoritos tt),
-   - capturas de nodos (screens, stepNavs, routeTiles, accountStrip),
+   - capturas de nodos (screens, stepNavs, pickerOptions, accountStrip),
    - sincronización del value de los <option> de favoritos tt.
 
    Debe cargarse después de tt-copy.js (usa su sentinel).
@@ -37,5 +37,8 @@ const screens = {
 };
 
 const stepNavs = document.querySelectorAll("[data-stepnav]");
-const routeTiles = document.querySelectorAll(".route-tile");
+/* Picker Desde → Hacia: cada botón tiene data-picker-option="source|target"
+   y data-service="spotify|ytmusic|tidal". Array (no NodeList) para poder
+   usar .find() en navigation.js. */
+const pickerOptions = Array.from(document.querySelectorAll(".service-option"));
 const accountStrip = $("accountStrip");

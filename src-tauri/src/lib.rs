@@ -6,6 +6,7 @@ pub mod notfound;
 pub mod oauth;
 pub mod parsers;
 pub mod python;
+pub mod spotify;
 pub mod store;
 pub mod sync;
 pub mod tidal;

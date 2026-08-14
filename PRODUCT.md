@@ -29,15 +29,17 @@ Local y privado — confirmado por el usuario como la promesa central. Toda la s
 ## Capabilities and Constraints
 
 Capacidades confirmadas:
-- Rutas: Spotify→Tidal (todo, solo favoritos, o una playlist por URI), YouTube Music→Tidal (playlists o Me gusta), Tidal→Tidal entre dos cuentas (favoritos de la cuenta origen o una playlist nombrada, con nombre de playlist destino configurable).
-- Emparejamiento: fast-path ISRC + fuzzy matching; manejo de reintentos y rate limits; procesamiento paralelo; pensado para bibliotecas grandes.
+- Rutas (8 pares entre Spotify, YouTube Music y Tidal): Spotify→Tidal (todo, solo favoritos, o una playlist por URI), YouTube Music→Tidal (playlists o Me gusta), Tidal→Tidal entre dos cuentas (favoritos de la cuenta origen o una playlist nombrada, con nombre de playlist destino configurable), Spotify→Spotify entre dos cuentas (favoritos o playlist por id; destino por nombre reutilizado/creado o playlist existente), Tidal→Spotify, YouTube Music→Spotify, Tidal→YouTube Music y Spotify→YouTube Music (destino por nombre).
+- Selección de ruta por modelo "Desde → Hacia" en la UI: dos grupos de tarjetas de servicio (origen/destino) en lugar de una lista de rutas; el resto del flujo guiado (Conectar → Seleccionar → Sincronizar → Resultados) se reutiliza.
+- Emparejamiento: fast-path ISRC + fuzzy matching para pares con búsqueda (destinos Spotify/YouTube); copia directa por id entre cuentas del mismo servicio (Tidal→Tidal, Spotify→Spotify); manejo de reintentos y rate limits; procesamiento paralelo; pensado para bibliotecas grandes.
 - Las pistas no encontradas se listan al final y se exportan (CSV/TXT); el script `reimport` las reintenta después en una playlist de Tidal.
-- La ruta Tidal→Tidal usa sesiones separadas por cuenta (`.session_source.yml` / `.session_target.yml`); los demás servicios usan sus propios archivos de sesión.
+- La ruta Tidal→Tidal usa sesiones separadas por cuenta (`.session_source.yml` / `.session_target.yml`); Spotify→Spotify usa caches de token por cuenta (`.cache-spotify-source` / `.cache-spotify-target`); los demás servicios usan sus propios archivos de sesión.
 
 Restricciones:
 - Requiere Python ≥3.10 y el CLI instalado en un venv del proyecto.
 - Las sesiones de YouTube Music por headers expiran (~1 h); `oauth.json` cubre sesiones largas.
 - Rate limits de Tidal (HTTP 429): se mitigan bajando `max_concurrency` / `rate_limit` en `config.yml`.
+- **YouTube Music como destino exige la conexión manual por headers**: el OAuth oficial de Google solo pide `youtube.readonly` y no puede crear playlists; la UI avisa cuando la ruta hacia YouTube está seleccionada con conexión oficial.
 - La UI declara que las credenciales no se guardan y la autorización expira al cerrar la app.
 - Sin decidir: empaquetado/distribución de la app de escritorio (instalador, firmado, plataformas de lanzamiento) — no hay evidencia de un build publicado.
 
