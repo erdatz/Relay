@@ -10,6 +10,7 @@ from ...providers.spotify import open_spotify_session
 from ...providers.tidal import get_tidal_playlists_by_name, open_tidal_session
 from ...domain.models import SyncResult
 from ...services import spotify_sync_service as _svc
+from ...services.matcher_activation import open_matcher_for_route
 from ..formatters import emit_summary
 
 __all__ = ["run_spotify_sync"]
@@ -45,77 +46,108 @@ def _run_spotify_sync(ctx) -> None:
     if not tidal_session.check_login():
         sys.exit("Could not connect to Tidal")
 
-    start = time.monotonic()
-    stats: SyncResult = {"total": 0, "matched": 0, "not_found": 0}
-    # El flag tri-state: explicito (True/False) o el default del config.
-    default_favorites = args.sync_favorites is None and config.sync_favorites_default
-    sync_favorites = False
+    shadow_runner, authority, v2_cache = open_matcher_for_route(
+        config, "spotify_to_tidal", tidal_session
+    )
+    try:
+        start = time.monotonic()
+        stats: SyncResult = {"total": 0, "matched": 0, "not_found": 0}
+        # El flag tri-state: explicito (True/False) o el default del config.
+        default_favorites = args.sync_favorites is None and config.sync_favorites_default
+        sync_favorites = False
 
-    if args.spotify_playlists:
-        # F1b: playlist ids específicos — cada uno mapea a la playlist
-        # Tidal del mismo nombre (se crea si falta), como el modo URI.
-        tidal_playlists = get_tidal_playlists_by_name(tidal_session)
-        pairs = []
-        for playlist_id in args.spotify_playlists:
-            spotify_playlist = spotify_session.playlist(playlist_id=playlist_id)
-            pairs.append(
-                _svc.pick_tidal_playlist_for_spotify_playlist(
-                    spotify_playlist, tidal_playlists
+        if args.spotify_playlists:
+            # F1b: playlist ids específicos — cada uno mapea a la playlist
+            # Tidal del mismo nombre (se crea si falta), como el modo URI.
+            tidal_playlists = get_tidal_playlists_by_name(tidal_session)
+            pairs = []
+            for playlist_id in args.spotify_playlists:
+                spotify_playlist = spotify_session.playlist(playlist_id=playlist_id)
+                pairs.append(
+                    _svc.pick_tidal_playlist_for_spotify_playlist(
+                        spotify_playlist, tidal_playlists
+                    )
                 )
+            _add_stats(
+                stats,
+                _svc.sync_playlists_wrapper(
+                    spotify_session,
+                    tidal_session,
+                    pairs,
+                    config,
+                    shadow_runner=shadow_runner,
+                    authority=authority,
+                ),
             )
-        _add_stats(
-            stats,
-            _svc.sync_playlists_wrapper(spotify_session, tidal_session, pairs, config),
-        )
-        sync_favorites = args.sync_favorites is True
+            sync_favorites = args.sync_favorites is True
 
-    elif args.uri:
-        # explicit playlist URI overrides everything else
-        spotify_playlist = spotify_session.playlist(args.uri)
-        tidal_playlists = get_tidal_playlists_by_name(tidal_session)
-        pair = _svc.pick_tidal_playlist_for_spotify_playlist(
-            spotify_playlist, tidal_playlists
-        )
-        _add_stats(
-            stats,
-            _svc.sync_playlists_wrapper(spotify_session, tidal_session, [pair], config),
-        )
-        sync_favorites = args.sync_favorites is True
+        elif args.uri:
+            # explicit playlist URI overrides everything else
+            spotify_playlist = spotify_session.playlist(args.uri)
+            tidal_playlists = get_tidal_playlists_by_name(tidal_session)
+            pair = _svc.pick_tidal_playlist_for_spotify_playlist(
+                spotify_playlist, tidal_playlists
+            )
+            _add_stats(
+                stats,
+                _svc.sync_playlists_wrapper(
+                    spotify_session,
+                    tidal_session,
+                    [pair],
+                    config,
+                    shadow_runner=shadow_runner,
+                    authority=authority,
+                ),
+            )
+            sync_favorites = args.sync_favorites is True
 
-    elif args.sync_favorites:
-        sync_favorites = True
+        elif args.sync_favorites:
+            sync_favorites = True
 
-    elif config.sync_playlists:
-        _add_stats(
-            stats,
-            _svc.sync_playlists_wrapper(
-                spotify_session,
-                tidal_session,
-                _svc.get_playlists_from_config(spotify_session, tidal_session, config),
-                config,
-            ),
-        )
-        sync_favorites = args.sync_favorites is None and config.sync_favorites_default
+        elif config.sync_playlists:
+            _add_stats(
+                stats,
+                _svc.sync_playlists_wrapper(
+                    spotify_session,
+                    tidal_session,
+                    _svc.get_playlists_from_config(spotify_session, tidal_session, config),
+                    config,
+                    shadow_runner=shadow_runner,
+                    authority=authority,
+                ),
+            )
+            sync_favorites = args.sync_favorites is None and config.sync_favorites_default
 
-    else:
-        _add_stats(
-            stats,
-            _svc.sync_playlists_wrapper(
-                spotify_session,
-                tidal_session,
-                _svc.get_user_playlist_mappings(spotify_session, tidal_session, config),
-                config,
-            ),
-        )
-        sync_favorites = args.sync_favorites is None and config.sync_favorites_default
+        else:
+            _add_stats(
+                stats,
+                _svc.sync_playlists_wrapper(
+                    spotify_session,
+                    tidal_session,
+                    _svc.get_user_playlist_mappings(spotify_session, tidal_session, config),
+                    config,
+                    shadow_runner=shadow_runner,
+                    authority=authority,
+                ),
+            )
+            sync_favorites = args.sync_favorites is None and config.sync_favorites_default
 
-    if sync_favorites:
-        _add_stats(
-            stats,
-            _svc.sync_favorites_wrapper(spotify_session, tidal_session, config),
-        )
+        if sync_favorites:
+            _add_stats(
+                stats,
+                _svc.sync_favorites_wrapper(
+                    spotify_session,
+                    tidal_session,
+                    config,
+                    shadow_runner=shadow_runner,
+                    authority=authority,
+                ),
+            )
 
-    emit_summary(stats, max(time.monotonic() - start, 1e-9))
+        emit_summary(stats, max(time.monotonic() - start, 1e-9))
+    finally:
+        if v2_cache is not None:
+            v2_cache.close()
 
 
 def run_spotify_sync(ctx) -> None:

@@ -32,6 +32,30 @@ class YtmusicSettings(TypedDict, total=False):
     tidal_rate_limit: float
 
 
+MatchingRoute = Literal[
+    "tidal_to_spotify",
+    "ytmusic_to_spotify",
+    "tidal_to_ytmusic",
+    "spotify_to_ytmusic",
+    "spotify_to_tidal",
+    "ytmusic_to_tidal",
+]
+MatchingMode = Literal["legacy", "shadow", "v2"]
+MATCHING_ROUTES: tuple[MatchingRoute, ...] = (
+    "tidal_to_spotify",
+    "ytmusic_to_spotify",
+    "tidal_to_ytmusic",
+    "spotify_to_ytmusic",
+    "spotify_to_tidal",
+    "ytmusic_to_tidal",
+)
+MATCHING_MODES: tuple[MatchingMode, ...] = ("legacy", "shadow", "v2")
+
+
+class MatchingSettings(TypedDict, total=False):
+    routes: dict[MatchingRoute, MatchingMode]
+
+
 class SyncSettings(TypedDict, total=False):
     spotify: SpotifySettings
     sync_playlists: List[PlaylistMapping]
@@ -40,6 +64,7 @@ class SyncSettings(TypedDict, total=False):
     max_concurrency: int
     rate_limit: int
     ytmusic: YtmusicSettings
+    matching: MatchingSettings
 
 
 class TidalSessionPayload(TypedDict):

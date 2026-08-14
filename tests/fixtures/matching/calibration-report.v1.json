@@ -1,0 +1,866 @@
+{
+  "report_schema_version": 1,
+  "phase": 4,
+  "methodology": {
+    "search": "exhaustive grid over PrecisionFirstPolicy parameters",
+    "fitness": "lexicographic: fewer false positives, then fewer resolved ambiguities, then higher precision, then higher recall; ties broken by policy strictness so thresholds never relax without evidence",
+    "validation": "held-out corpus that did not participate in the grid search",
+    "engine": "TrackMatchingEngine with InMemoryCatalogAdapter, ISRC capability enabled; parity with production by construction"
+  },
+  "train_sha256": "017c7e52d572c80263fb9e0d9c87b0c777f6d9fade634fbc907bf7d4af1d379f",
+  "validation_sha256": "ec73acb78fc0a793c006d9558f655b3f177e2dac8574b3e0988071274b24567b",
+  "grid_size": 648,
+  "best_policy": {
+    "title_weight": 0.45,
+    "artist_weight": 0.35,
+    "duration_weight": 0.2,
+    "minimum_score": 0.9,
+    "minimum_title_score": 0.88,
+    "minimum_artist_score": 0.85,
+    "minimum_margin": 0.1,
+    "minimum_evidence_families": 2
+  },
+  "train_metrics": {
+    "precision": 1.0,
+    "recall": 1.0,
+    "true_positive": 17,
+    "false_positive": 0,
+    "false_negative": 0,
+    "true_negative": 16,
+    "ambiguous_excluded": 8,
+    "ambiguous_resolved": 0,
+    "resolved_ambiguities": [],
+    "accepted_hard_negatives": [],
+    "decisions": [
+      {
+        "case_id": "train_exact_metadata",
+        "label": "positive",
+        "expected_candidate_ids": [
+          "exact"
+        ],
+        "status": "exact",
+        "selected_id": "exact",
+        "top1_score": 1.0,
+        "margin": 1.0,
+        "alternatives": [
+          "exact"
+        ]
+      },
+      {
+        "case_id": "train_typo_tolerance",
+        "label": "ambiguous",
+        "expected_candidate_ids": [
+          "typo"
+        ],
+        "status": "not_found",
+        "selected_id": null,
+        "top1_score": null,
+        "margin": null,
+        "alternatives": [
+          "typo"
+        ]
+      },
+      {
+        "case_id": "train_ampersand_vs_and",
+        "label": "ambiguous",
+        "expected_candidate_ids": [
+          "and"
+        ],
+        "status": "not_found",
+        "selected_id": null,
+        "top1_score": null,
+        "margin": null,
+        "alternatives": [
+          "and"
+        ]
+      },
+      {
+        "case_id": "train_title_case_insensitive",
+        "label": "positive",
+        "expected_candidate_ids": [
+          "case"
+        ],
+        "status": "matched",
+        "selected_id": "case",
+        "top1_score": 1.0,
+        "margin": 1.0,
+        "alternatives": [
+          "case"
+        ]
+      },
+      {
+        "case_id": "train_duration_small_delta",
+        "label": "positive",
+        "expected_candidate_ids": [
+          "near"
+        ],
+        "status": "matched",
+        "selected_id": "near",
+        "top1_score": 0.986667,
+        "margin": 1.0,
+        "alternatives": [
+          "near"
+        ]
+      },
+      {
+        "case_id": "train_featured_in_source_only",
+        "label": "positive",
+        "expected_candidate_ids": [
+          "featured"
+        ],
+        "status": "matched",
+        "selected_id": "featured",
+        "top1_score": 0.972339,
+        "margin": 1.0,
+        "alternatives": [
+          "featured"
+        ]
+      },
+      {
+        "case_id": "train_same_remix_tag",
+        "label": "positive",
+        "expected_candidate_ids": [
+          "remix"
+        ],
+        "status": "matched",
+        "selected_id": "remix",
+        "top1_score": 1.0,
+        "margin": 1.0,
+        "alternatives": [
+          "remix"
+        ]
+      },
+      {
+        "case_id": "train_album_evidence_secondary",
+        "label": "ambiguous",
+        "expected_candidate_ids": [
+          "album",
+          "single"
+        ],
+        "status": "ambiguous",
+        "selected_id": null,
+        "top1_score": 1.0,
+        "margin": 0.006667,
+        "alternatives": [
+          "album",
+          "single"
+        ]
+      },
+      {
+        "case_id": "train_yt_channel_noise",
+        "label": "positive",
+        "expected_candidate_ids": [
+          "topic"
+        ],
+        "status": "matched",
+        "selected_id": "topic",
+        "top1_score": 1.0,
+        "margin": 1.0,
+        "alternatives": [
+          "topic"
+        ]
+      },
+      {
+        "case_id": "train_japanese_equivalence",
+        "label": "positive",
+        "expected_candidate_ids": [
+          "cjk"
+        ],
+        "status": "matched",
+        "selected_id": "cjk",
+        "top1_score": 1.0,
+        "margin": 1.0,
+        "alternatives": [
+          "cjk"
+        ]
+      },
+      {
+        "case_id": "train_accented_artist_single_name",
+        "label": "positive",
+        "expected_candidate_ids": [
+          "accentless"
+        ],
+        "status": "matched",
+        "selected_id": "accentless",
+        "top1_score": 1.0,
+        "margin": 1.0,
+        "alternatives": [
+          "accentless"
+        ]
+      },
+      {
+        "case_id": "train_word_order_artist",
+        "label": "positive",
+        "expected_candidate_ids": [
+          "order"
+        ],
+        "status": "matched",
+        "selected_id": "order",
+        "top1_score": 0.95625,
+        "margin": 1.0,
+        "alternatives": [
+          "order"
+        ]
+      },
+      {
+        "case_id": "train_substring_title_negative",
+        "label": "negative",
+        "expected_candidate_ids": [],
+        "status": "not_found",
+        "selected_id": null,
+        "top1_score": null,
+        "margin": null,
+        "alternatives": [
+          "runners"
+        ]
+      },
+      {
+        "case_id": "train_same_title_different_artist",
+        "label": "negative",
+        "expected_candidate_ids": [],
+        "status": "not_found",
+        "selected_id": null,
+        "top1_score": null,
+        "margin": null,
+        "alternatives": [
+          "other"
+        ]
+      },
+      {
+        "case_id": "train_similar_artist_partial_token",
+        "label": "negative",
+        "expected_candidate_ids": [],
+        "status": "not_found",
+        "selected_id": null,
+        "top1_score": null,
+        "margin": null,
+        "alternatives": [
+          "similar"
+        ]
+      },
+      {
+        "case_id": "train_short_artist_collision",
+        "label": "negative",
+        "expected_candidate_ids": [],
+        "status": "not_found",
+        "selected_id": null,
+        "top1_score": null,
+        "margin": null,
+        "alternatives": [
+          "kay"
+        ]
+      },
+      {
+        "case_id": "train_isrc_conflict",
+        "label": "negative",
+        "expected_candidate_ids": [],
+        "status": "not_found",
+        "selected_id": null,
+        "top1_score": null,
+        "margin": null,
+        "alternatives": [
+          "conflict"
+        ]
+      },
+      {
+        "case_id": "train_live_version_conflict",
+        "label": "negative",
+        "expected_candidate_ids": [],
+        "status": "not_found",
+        "selected_id": null,
+        "top1_score": null,
+        "margin": null,
+        "alternatives": [
+          "live"
+        ]
+      },
+      {
+        "case_id": "train_cover_different_artist",
+        "label": "negative",
+        "expected_candidate_ids": [],
+        "status": "not_found",
+        "selected_id": null,
+        "top1_score": null,
+        "margin": null,
+        "alternatives": [
+          "cover"
+        ]
+      },
+      {
+        "case_id": "train_duration_incompatible",
+        "label": "negative",
+        "expected_candidate_ids": [],
+        "status": "not_found",
+        "selected_id": null,
+        "top1_score": null,
+        "margin": null,
+        "alternatives": [
+          "long"
+        ]
+      },
+      {
+        "case_id": "train_remix_version_conflict",
+        "label": "negative",
+        "expected_candidate_ids": [],
+        "status": "not_found",
+        "selected_id": null,
+        "top1_score": null,
+        "margin": null,
+        "alternatives": [
+          "remix"
+        ]
+      },
+      {
+        "case_id": "train_ambiguous_tight_margin",
+        "label": "ambiguous",
+        "expected_candidate_ids": [
+          "a",
+          "b"
+        ],
+        "status": "ambiguous",
+        "selected_id": null,
+        "top1_score": 1.0,
+        "margin": 0.0,
+        "alternatives": [
+          "a",
+          "b"
+        ]
+      },
+      {
+        "case_id": "train_ambiguous_missing_artist",
+        "label": "ambiguous",
+        "expected_candidate_ids": [
+          "one",
+          "two"
+        ],
+        "status": "ambiguous",
+        "selected_id": null,
+        "top1_score": 1.0,
+        "margin": 0.0,
+        "alternatives": [
+          "one",
+          "two"
+        ]
+      },
+      {
+        "case_id": "train_same_artist_featured_order_swap",
+        "label": "ambiguous",
+        "expected_candidate_ids": [
+          "swap"
+        ],
+        "status": "not_found",
+        "selected_id": null,
+        "top1_score": null,
+        "margin": null,
+        "alternatives": [
+          "swap"
+        ]
+      },
+      {
+        "case_id": "train_remaster_equivalence",
+        "label": "positive",
+        "expected_candidate_ids": [
+          "remaster"
+        ],
+        "status": "matched",
+        "selected_id": "remaster",
+        "top1_score": 1.0,
+        "margin": 1.0,
+        "alternatives": [
+          "remaster"
+        ]
+      },
+      {
+        "case_id": "train_instrumental_no_artist_match",
+        "label": "negative",
+        "expected_candidate_ids": [],
+        "status": "not_found",
+        "selected_id": null,
+        "top1_score": null,
+        "margin": null,
+        "alternatives": [
+          "instrumental"
+        ]
+      },
+      {
+        "case_id": "train_title_common_word_multiple_candidates",
+        "label": "negative",
+        "expected_candidate_ids": [],
+        "status": "not_found",
+        "selected_id": null,
+        "top1_score": null,
+        "margin": null,
+        "alternatives": [
+          "v2",
+          "v1"
+        ]
+      },
+      {
+        "case_id": "train_yt_duration_seconds_equivalent",
+        "label": "positive",
+        "expected_candidate_ids": [
+          "seconds"
+        ],
+        "status": "matched",
+        "selected_id": "seconds",
+        "top1_score": 1.0,
+        "margin": 1.0,
+        "alternatives": [
+          "seconds"
+        ]
+      },
+      {
+        "case_id": "train_acapella_conflict",
+        "label": "negative",
+        "expected_candidate_ids": [],
+        "status": "not_found",
+        "selected_id": null,
+        "top1_score": null,
+        "margin": null,
+        "alternatives": [
+          "acapella"
+        ]
+      },
+      {
+        "case_id": "train_artist_the_vs_no_the",
+        "label": "positive",
+        "expected_candidate_ids": [
+          "north"
+        ],
+        "status": "matched",
+        "selected_id": "north",
+        "top1_score": 1.0,
+        "margin": 1.0,
+        "alternatives": [
+          "north"
+        ]
+      },
+      {
+        "case_id": "train_artist_the_vs_other_the",
+        "label": "negative",
+        "expected_candidate_ids": [],
+        "status": "ambiguous",
+        "selected_id": null,
+        "top1_score": 0.851515,
+        "margin": 1.0,
+        "alternatives": [
+          "south"
+        ]
+      },
+      {
+        "case_id": "train_ambiguous_score_gap_small",
+        "label": "ambiguous",
+        "expected_candidate_ids": [
+          "best",
+          "close"
+        ],
+        "status": "ambiguous",
+        "selected_id": null,
+        "top1_score": 1.0,
+        "margin": 0.033333,
+        "alternatives": [
+          "best",
+          "close"
+        ]
+      },
+      {
+        "case_id": "train_ft_spelling_equivalence",
+        "label": "positive",
+        "expected_candidate_ids": [
+          "feat"
+        ],
+        "status": "matched",
+        "selected_id": "feat",
+        "top1_score": 0.9735,
+        "margin": 1.0,
+        "alternatives": [
+          "feat"
+        ]
+      },
+      {
+        "case_id": "train_same_title_same_artist_short_duration_gap",
+        "label": "positive",
+        "expected_candidate_ids": [
+          "gap"
+        ],
+        "status": "matched",
+        "selected_id": "gap",
+        "top1_score": 0.946667,
+        "margin": 1.0,
+        "alternatives": [
+          "gap"
+        ]
+      },
+      {
+        "case_id": "train_karaoke_conflict",
+        "label": "negative",
+        "expected_candidate_ids": [],
+        "status": "not_found",
+        "selected_id": null,
+        "top1_score": null,
+        "margin": null,
+        "alternatives": [
+          "karaoke"
+        ]
+      },
+      {
+        "case_id": "train_missing_duration_both_sides",
+        "label": "positive",
+        "expected_candidate_ids": [
+          "noduration"
+        ],
+        "status": "matched",
+        "selected_id": "noduration",
+        "top1_score": 1.0,
+        "margin": 1.0,
+        "alternatives": [
+          "noduration"
+        ]
+      },
+      {
+        "case_id": "train_homograph_title_conflict",
+        "label": "negative",
+        "expected_candidate_ids": [],
+        "status": "not_found",
+        "selected_id": null,
+        "top1_score": null,
+        "margin": null,
+        "alternatives": [
+          "labor"
+        ]
+      },
+      {
+        "case_id": "train_same_isrc_diff_metadata",
+        "label": "positive",
+        "expected_candidate_ids": [
+          "localized"
+        ],
+        "status": "exact",
+        "selected_id": "localized",
+        "top1_score": 1.0,
+        "margin": 1.0,
+        "alternatives": [
+          "localized"
+        ]
+      },
+      {
+        "case_id": "train_sped_up_conflict",
+        "label": "negative",
+        "expected_candidate_ids": [],
+        "status": "not_found",
+        "selected_id": null,
+        "top1_score": null,
+        "margin": null,
+        "alternatives": [
+          "sped"
+        ]
+      },
+      {
+        "case_id": "train_featured_artist_only_difference",
+        "label": "positive",
+        "expected_candidate_ids": [
+          "feat-only"
+        ],
+        "status": "matched",
+        "selected_id": "feat-only",
+        "top1_score": 0.965565,
+        "margin": 1.0,
+        "alternatives": [
+          "feat-only"
+        ]
+      },
+      {
+        "case_id": "train_ambiguous_metadata_quality",
+        "label": "ambiguous",
+        "expected_candidate_ids": [
+          "topic-a",
+          "topic-b"
+        ],
+        "status": "ambiguous",
+        "selected_id": null,
+        "top1_score": 1.0,
+        "margin": 0.0,
+        "alternatives": [
+          "topic-a",
+          "topic-b"
+        ]
+      }
+    ]
+  },
+  "validation_metrics": {
+    "precision": 1.0,
+    "recall": 1.0,
+    "true_positive": 7,
+    "false_positive": 0,
+    "false_negative": 0,
+    "true_negative": 11,
+    "ambiguous_excluded": 2,
+    "ambiguous_resolved": 0,
+    "resolved_ambiguities": [],
+    "accepted_hard_negatives": [],
+    "decisions": [
+      {
+        "case_id": "exact_metadata",
+        "label": "positive",
+        "expected_candidate_ids": [
+          "exact"
+        ],
+        "status": "exact",
+        "selected_id": "exact",
+        "top1_score": 1.0,
+        "margin": 1.0,
+        "alternatives": [
+          "exact"
+        ]
+      },
+      {
+        "case_id": "accent_equivalence",
+        "label": "positive",
+        "expected_candidate_ids": [
+          "accentless"
+        ],
+        "status": "matched",
+        "selected_id": "accentless",
+        "top1_score": 0.993333,
+        "margin": 1.0,
+        "alternatives": [
+          "accentless"
+        ]
+      },
+      {
+        "case_id": "unicode_cjk_exact",
+        "label": "positive",
+        "expected_candidate_ids": [
+          "cjk"
+        ],
+        "status": "matched",
+        "selected_id": "cjk",
+        "top1_score": 1.0,
+        "margin": 1.0,
+        "alternatives": [
+          "cjk"
+        ]
+      },
+      {
+        "case_id": "featured_artist_equivalence",
+        "label": "positive",
+        "expected_candidate_ids": [
+          "featured"
+        ],
+        "status": "matched",
+        "selected_id": "featured",
+        "top1_score": 1.0,
+        "margin": 1.0,
+        "alternatives": [
+          "featured"
+        ]
+      },
+      {
+        "case_id": "same_remaster",
+        "label": "positive",
+        "expected_candidate_ids": [
+          "remaster"
+        ],
+        "status": "matched",
+        "selected_id": "remaster",
+        "top1_score": 1.0,
+        "margin": 1.0,
+        "alternatives": [
+          "remaster"
+        ]
+      },
+      {
+        "case_id": "same_live_version",
+        "label": "positive",
+        "expected_candidate_ids": [
+          "live"
+        ],
+        "status": "matched",
+        "selected_id": "live",
+        "top1_score": 0.993333,
+        "margin": 1.0,
+        "alternatives": [
+          "live"
+        ]
+      },
+      {
+        "case_id": "live_version_conflict",
+        "label": "negative",
+        "expected_candidate_ids": [],
+        "status": "not_found",
+        "selected_id": null,
+        "top1_score": null,
+        "margin": null,
+        "alternatives": [
+          "wrong-live"
+        ]
+      },
+      {
+        "case_id": "remix_version_conflict",
+        "label": "negative",
+        "expected_candidate_ids": [],
+        "status": "not_found",
+        "selected_id": null,
+        "top1_score": null,
+        "margin": null,
+        "alternatives": [
+          "wrong-remix"
+        ]
+      },
+      {
+        "case_id": "acoustic_version_conflict",
+        "label": "negative",
+        "expected_candidate_ids": [],
+        "status": "not_found",
+        "selected_id": null,
+        "top1_score": null,
+        "margin": null,
+        "alternatives": [
+          "wrong-acoustic"
+        ]
+      },
+      {
+        "case_id": "instrumental_version_conflict",
+        "label": "negative",
+        "expected_candidate_ids": [],
+        "status": "not_found",
+        "selected_id": null,
+        "top1_score": null,
+        "margin": null,
+        "alternatives": [
+          "wrong-instrumental"
+        ]
+      },
+      {
+        "case_id": "cover_wrong_artist",
+        "label": "negative",
+        "expected_candidate_ids": [],
+        "status": "not_found",
+        "selected_id": null,
+        "top1_score": null,
+        "margin": null,
+        "alternatives": [
+          "cover"
+        ]
+      },
+      {
+        "case_id": "common_title_wrong_artist",
+        "label": "negative",
+        "expected_candidate_ids": [],
+        "status": "not_found",
+        "selected_id": null,
+        "top1_score": null,
+        "margin": null,
+        "alternatives": [
+          "other-stay"
+        ]
+      },
+      {
+        "case_id": "missing_metadata_two_plausible",
+        "label": "ambiguous",
+        "expected_candidate_ids": [
+          "home-a",
+          "home-b"
+        ],
+        "status": "ambiguous",
+        "selected_id": null,
+        "top1_score": 1.0,
+        "margin": 0.0,
+        "alternatives": [
+          "home-a",
+          "home-b"
+        ]
+      },
+      {
+        "case_id": "duration_mismatch",
+        "label": "negative",
+        "expected_candidate_ids": [],
+        "status": "not_found",
+        "selected_id": null,
+        "top1_score": null,
+        "margin": null,
+        "alternatives": [
+          "extended"
+        ]
+      },
+      {
+        "case_id": "substring_in_shine",
+        "label": "negative",
+        "expected_candidate_ids": [],
+        "status": "not_found",
+        "selected_id": null,
+        "top1_score": null,
+        "margin": null,
+        "alternatives": [
+          "shine"
+        ]
+      },
+      {
+        "case_id": "artist_stopword_beatles_ventures",
+        "label": "negative",
+        "expected_candidate_ids": [],
+        "status": "not_found",
+        "selected_id": null,
+        "top1_score": null,
+        "margin": null,
+        "alternatives": [
+          "ventures"
+        ]
+      },
+      {
+        "case_id": "conflicting_isrc",
+        "label": "negative",
+        "expected_candidate_ids": [],
+        "status": "not_found",
+        "selected_id": null,
+        "top1_score": null,
+        "margin": null,
+        "alternatives": [
+          "conflict"
+        ]
+      },
+      {
+        "case_id": "equal_score_tie",
+        "label": "ambiguous",
+        "expected_candidate_ids": [
+          "tie-first",
+          "tie-second"
+        ],
+        "status": "ambiguous",
+        "selected_id": null,
+        "top1_score": 1.0,
+        "margin": 0.0,
+        "alternatives": [
+          "tie-first",
+          "tie-second"
+        ]
+      },
+      {
+        "case_id": "alive_vs_live",
+        "label": "negative",
+        "expected_candidate_ids": [],
+        "status": "not_found",
+        "selected_id": null,
+        "top1_score": null,
+        "margin": null,
+        "alternatives": [
+          "alive-live"
+        ]
+      },
+      {
+        "case_id": "short_artist_a_africa",
+        "label": "positive",
+        "expected_candidate_ids": [
+          "africa"
+        ],
+        "status": "matched",
+        "selected_id": "africa",
+        "top1_score": 1.0,
+        "margin": 1.0,
+        "alternatives": [
+          "africa"
+        ]
+      }
+    ]
+  }
+}

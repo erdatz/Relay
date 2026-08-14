@@ -10,6 +10,7 @@ from ...config.settings import YtmusicTuning
 from ...providers.tidal import open_tidal_session
 from ...providers.ytmusic import LIKED_SONGS_ID, open_ytmusic_session
 from ...infrastructure.adaptive_request_governor import AdaptiveRequestGovernor
+from ...services.matcher_activation import open_matcher_for_route
 from ...services.tidal_destination import emit_progress
 from ...services.ytmusic_sync_service import (
     analyze_ytmusic_against_tidal,
@@ -80,31 +81,42 @@ def _run_ytmusic_sync(ctx) -> None:
         if not request_governor.call(tidal.check_login):
             sys.exit("Could not connect to Tidal")
 
-        # Dry-run forces analyze-only and skips exports
-        if args.ytmusic_dry and not args.ytmusic_sync:
-            output_dir = ""
+        shadow_runner, authority, v2_cache = open_matcher_for_route(
+            ctx.config, "ytmusic_to_tidal", tidal
+        )
+        try:
+            # Dry-run forces analyze-only and skips exports
+            if args.ytmusic_dry and not args.ytmusic_sync:
+                output_dir = ""
 
-        if args.ytmusic_analyze or (args.ytmusic_dry and not args.ytmusic_sync):
-            _, _, stats = analyze_ytmusic_against_tidal(
-                yt, tidal, playlist_id, output_dir=output_dir,
-                progress_callback=_progress,
-                request_governor=request_governor,
-            )
-            print("\n" + format_analyze_stats(stats), file=sys.stderr)
-        else:
-            # Full sync (analyze + create + add)
-            _, _, stats, target = sync_ytmusic_to_tidal_wrapper(
-                yt,
-                tidal,
-                playlist_id,
-                target_playlist_name=target_name,
-                output_dir=output_dir,
-                progress_callback=_progress,
-                request_governor=request_governor,
-            )
-            print("\n" + format_sync_stats(target.name, stats), file=sys.stderr)
-            if output_dir:
-                print(f"Exports written to: {output_dir}", file=sys.stderr)
+            if args.ytmusic_analyze or (args.ytmusic_dry and not args.ytmusic_sync):
+                _, _, stats = analyze_ytmusic_against_tidal(
+                    yt, tidal, playlist_id, output_dir=output_dir,
+                    progress_callback=_progress,
+                    request_governor=request_governor,
+                    shadow_runner=shadow_runner,
+                    authority=authority,
+                )
+                print("\n" + format_analyze_stats(stats), file=sys.stderr)
+            else:
+                # Full sync (analyze + create + add)
+                _, _, stats, target = sync_ytmusic_to_tidal_wrapper(
+                    yt,
+                    tidal,
+                    playlist_id,
+                    target_playlist_name=target_name,
+                    output_dir=output_dir,
+                    progress_callback=_progress,
+                    request_governor=request_governor,
+                    shadow_runner=shadow_runner,
+                    authority=authority,
+                )
+                print("\n" + format_sync_stats(target.name, stats), file=sys.stderr)
+                if output_dir:
+                    print(f"Exports written to: {output_dir}", file=sys.stderr)
+        finally:
+            if v2_cache is not None:
+                v2_cache.close()
     finally:
         guard_stats = request_governor.snapshot()
         print(

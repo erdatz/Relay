@@ -5,9 +5,22 @@ the generic matcher, then appends the matches to a destination playlist
 (created or reused by name).
 """
 
+import asyncio
+
 from spotify_to_tidal.domain.matching.track_tokens import from_spotify
+from spotify_to_tidal.domain.matching.v2 import (
+    CatalogCapabilities,
+    CatalogTrack,
+    InMemoryCatalogAdapter,
+    TrackMatchingEngine,
+)
 from spotify_to_tidal.infrastructure.cache import MatchFailureDatabase, TrackMatchCache
+from spotify_to_tidal.services.shadow_matching import (
+    ShadowComparisonCollector,
+    ShadowMatchRunner,
+)
 from spotify_to_tidal.services.spotify_destination_sync_service import (
+    sync_to_spotify,
     sync_to_spotify_wrapper,
 )
 
@@ -122,6 +135,59 @@ class TestYtmusicToSpotify:
         assert stats["not_found"] == 1
         search.assert_not_called()
 
+    def test_cached_legacy_failure_is_shadowed_without_becoming_a_match(
+        self, mocker, tmp_path
+    ):
+        mocker.patch(
+            "spotify_to_tidal.services.spotify_destination_sync_service.get_playlist_tracks",
+            return_value=[_yt_track("v1", "Golden Hour", ("North Harbor",), 201)],
+        )
+        legacy_search = mocker.patch(
+            "spotify_to_tidal.services.spotify_destination_sync_service.search_spotify_tracks"
+        )
+        target = _patch_providers(mocker)
+        failure_db = MatchFailureDatabase(str(tmp_path / "f.db"))
+        failure_db.cache_match_failure("v1")
+        collector = ShadowComparisonCollector()
+        runner = ShadowMatchRunner(
+            TrackMatchingEngine(
+                {
+                    "spotify": InMemoryCatalogAdapter(
+                        "spotify",
+                        [
+                            CatalogTrack(
+                                provider="spotify",
+                                native_id="spotify-v2",
+                                title="Golden Hour",
+                                artists=("North Harbor",),
+                                duration_ms=201_000,
+                            )
+                        ],
+                    )
+                }
+            ),
+            collector,
+        )
+
+        stats = sync_to_spotify_wrapper(
+            "ytmusic",
+            mocker.Mock(),
+            target,
+            "PL1",
+            "Destino",
+            failure_cache=failure_db,
+            shadow_runner=runner,
+        )
+
+        comparison = collector.snapshot().comparisons[0]
+        assert stats == {"total": 0, "matched": 0, "not_found": 1}
+        assert failure_db.has_match_failure("v1")
+        legacy_search.assert_not_called()
+        target.user_playlist_add_tracks.assert_not_called()
+        assert comparison.legacy_status == "not_found"
+        assert comparison.v2_status == "matched"
+        assert comparison.disagreement == "legacy_not_found_v2_match"
+
     def test_cached_match_skips_search_and_adds(self, mocker, tmp_path):
         mocker.patch(
             "spotify_to_tidal.services.spotify_destination_sync_service.get_playlist_tracks",
@@ -142,6 +208,63 @@ class TestYtmusicToSpotify:
         search.assert_not_called()
         sent = [tid for call in target.user_playlist_add_tracks.call_args_list for tid in call.args[1]]
         assert sent == ["sp-cached"]
+
+    def test_cached_legacy_match_is_shadowed_without_changing_the_written_id(
+        self, mocker
+    ):
+        mocker.patch(
+            "spotify_to_tidal.services.spotify_destination_sync_service.get_playlist_tracks",
+            return_value=[_yt_track("v1", "Golden Hour", ("North Harbor",), 201)],
+        )
+        legacy_search = mocker.patch(
+            "spotify_to_tidal.services.spotify_destination_sync_service.search_spotify_tracks"
+        )
+        target = _patch_providers(mocker)
+        match_cache = TrackMatchCache()
+        match_cache.insert(("v1", "spotify-legacy"))
+        collector = ShadowComparisonCollector()
+        runner = ShadowMatchRunner(
+            TrackMatchingEngine(
+                {
+                    "spotify": InMemoryCatalogAdapter(
+                        "spotify",
+                        [
+                            CatalogTrack(
+                                provider="spotify",
+                                native_id="spotify-v2",
+                                title="Golden Hour",
+                                artists=("North Harbor",),
+                                duration_ms=201_000,
+                            )
+                        ],
+                    )
+                }
+            ),
+            collector,
+        )
+
+        stats = sync_to_spotify_wrapper(
+            "ytmusic",
+            mocker.Mock(),
+            target,
+            "PL1",
+            "Destino",
+            match_cache=match_cache,
+            shadow_runner=runner,
+        )
+
+        comparison = collector.snapshot().comparisons[0]
+        assert stats == {"total": 1, "matched": 1, "not_found": 0}
+        legacy_search.assert_not_called()
+        assert comparison.disagreement == "candidate_disagreement"
+        assert comparison.legacy_target_id == "spotify-legacy"
+        assert comparison.v2_target_id == "spotify-v2"
+        sent = [
+            track_id
+            for call in target.user_playlist_add_tracks.call_args_list
+            for track_id in call.args[1]
+        ]
+        assert sent == ["spotify-legacy"]
 
     def test_tracks_already_in_destination_are_not_added_again(self, mocker, tmp_path):
         mocker.patch(
@@ -235,6 +358,78 @@ class TestTidalToSpotify:
 
         assert stats["matched"] == 1
 
+    def test_shadow_preserves_tidal_version_metadata_without_overriding_legacy(
+        self, mocker
+    ):
+        from types import SimpleNamespace
+
+        source = mocker.Mock()
+        source_track = SimpleNamespace(
+            id=5,
+            name="Golden Hour",
+            artists=[SimpleNamespace(name="North Harbor")],
+            duration=201.0,
+            isrc=None,
+            version="Live",
+            album=SimpleNamespace(name="Signals", release_date="2024"),
+            track_num=1,
+        )
+        mocker.patch(
+            "spotify_to_tidal.services.spotify_destination_sync_service.get_all_favorites",
+            return_value=[source_track],
+        )
+        mocker.patch(
+            "spotify_to_tidal.services.spotify_destination_sync_service.search_spotify_tracks",
+            return_value=[
+                _spotify_track(
+                    "spotify-legacy", "Golden Hour", ("North Harbor",), duration_ms=201_000
+                )
+            ],
+        )
+        target = _patch_providers(mocker)
+        collector = ShadowComparisonCollector()
+        runner = ShadowMatchRunner(
+            TrackMatchingEngine(
+                {
+                    "spotify": InMemoryCatalogAdapter(
+                        "spotify",
+                        [
+                            CatalogTrack(
+                                provider="spotify",
+                                native_id="spotify-v2-studio",
+                                title="Golden Hour",
+                                artists=("North Harbor",),
+                                duration_ms=201_000,
+                            )
+                        ],
+                    )
+                }
+            ),
+            collector,
+        )
+
+        stats = sync_to_spotify_wrapper(
+            "tidal",
+            source,
+            target,
+            "Favorites / Tracks",
+            "Destino",
+            shadow_runner=runner,
+        )
+
+        comparison = collector.snapshot().comparisons[0]
+        assert stats == {"total": 1, "matched": 1, "not_found": 0}
+        assert comparison.v2_status == "not_found"
+        assert comparison.disagreement == "legacy_match_v2_not_found"
+        assert comparison.decision is not None
+        assert "version" in comparison.decision.alternatives[0].evidence.contradictions
+        sent = [
+            track_id
+            for call in target.user_playlist_add_tracks.call_args_list
+            for track_id in call.args[1]
+        ]
+        assert sent == ["spotify-legacy"]
+
 
 def test_unknown_source_kind_raises(mocker):
     target = _patch_providers(mocker)
@@ -244,3 +439,50 @@ def test_unknown_source_kind_raises(mocker):
         assert "source" in str(exc)
     else:  # pragma: no cover
         raise AssertionError("expected ValueError")
+
+
+def test_async_api_isolates_shadow_errors_from_the_legacy_result(mocker):
+    class BrokenSpotifyCatalog:
+        provider = "spotify"
+        capabilities = CatalogCapabilities()
+
+        async def search(self, _intent):
+            raise RuntimeError("shadow catalog exploded")
+
+    mocker.patch(
+        "spotify_to_tidal.services.spotify_destination_sync_service.get_playlist_tracks",
+        return_value=[_yt_track("v1", "Golden Hour", ("North Harbor",), 201)],
+    )
+    mocker.patch(
+        "spotify_to_tidal.services.spotify_destination_sync_service.search_spotify_tracks",
+        return_value=[
+            _spotify_track(
+                "spotify-legacy", "Golden Hour", ("North Harbor",), duration_ms=201_000
+            )
+        ],
+    )
+    target = _patch_providers(mocker)
+    collector = ShadowComparisonCollector()
+    runner = ShadowMatchRunner(
+        TrackMatchingEngine({"spotify": BrokenSpotifyCatalog()}), collector
+    )
+
+    stats = asyncio.run(
+        sync_to_spotify(
+            "ytmusic",
+            mocker.Mock(),
+            target,
+            "PL1",
+            "Destino",
+            shadow_runner=runner,
+        )
+    )
+
+    assert stats == {"total": 1, "matched": 1, "not_found": 0}
+    assert collector.snapshot().comparisons[0].v2_status == "error"
+    sent = [
+        track_id
+        for call in target.user_playlist_add_tracks.call_args_list
+        for track_id in call.args[1]
+    ]
+    assert sent == ["spotify-legacy"]

@@ -37,7 +37,9 @@ from ..providers.ytmusic.destination import (
     search_ytmusic_songs,
 )
 from .matching_runner import find_best_candidate
+from .matcher_activation import MatchAuthority
 from .pipeline import BatchCancelled, run_governed_batch
+from .shadow_matching import ShadowMatchRunner, track_identity_from_source
 from .spotify_copy_service import SPOTIFY_LIKED_SENTINEL
 from .tidal_copy_service import FAVORITES_SENTINEL
 from .tidal_destination import emit_progress
@@ -120,12 +122,15 @@ def _write_not_found(records: list[dict], label: str) -> None:
 
 async def _match_phase(
     source_tracks: list,
+    source_provider: str,
     tokens_fn: Callable[[object], TrackTokens],
     search_fn: Callable[[str], list[TrackTokens]],
     *,
     failure_cache: MatchFailureDatabase | None,
     match_cache: TrackMatchCache | None,
     cancel_check: Callable[[], bool] | None,
+    shadow_runner: ShadowMatchRunner | None,
+    authority: MatchAuthority | None,
 ) -> tuple[list[str], list[dict], bool]:
     matched_ids: list[str] = []
     not_found_records: list[dict] = []
@@ -137,24 +142,58 @@ async def _match_phase(
         tokens = tokens_fn(track)
         source_id = tokens.source_id or ""
         try:
-            if match_cache is not None and source_id and match_cache.get(source_id):
-                return "matched", match_cache.get(source_id)
-            if (
+            if authority is not None:
+                decision = await authority.decide(
+                    track_identity_from_source(source_provider, track, tokens),
+                    "ytmusic",
+                )
+                if decision.status in {"exact", "matched"} and decision.selected:
+                    v2_id = decision.selected.native_id
+                    if match_cache is not None:
+                        match_cache.insert((source_id, v2_id))
+                    if failure_cache is not None and source_id:
+                        failure_cache.remove_match_failure(source_id)
+                    outcome = ("matched", v2_id)
+                else:
+                    outcome = ("not_found", None)
+            elif match_cache is not None and source_id and match_cache.get(source_id):
+                outcome = ("matched", match_cache.get(source_id))
+            elif (
                 failure_cache is not None
                 and source_id
                 and failure_cache.has_match_failure(source_id)
             ):
-                return "not_found", None
-            best = await find_best_candidate(tokens, search_fn, limiter)
-            if best is not None and best.source_id:
-                if match_cache is not None:
-                    match_cache.insert((source_id, best.source_id))
-                return "matched", best.source_id
-            if failure_cache is not None and source_id:
-                failure_cache.cache_match_failure(source_id)
-            return "not_found", None
+                outcome = ("not_found", None)
+            else:
+                best = await find_best_candidate(tokens, search_fn, limiter)
+                if best is not None and best.source_id:
+                    if match_cache is not None:
+                        match_cache.insert((source_id, best.source_id))
+                    outcome = ("matched", best.source_id)
+                else:
+                    if failure_cache is not None and source_id:
+                        failure_cache.cache_match_failure(source_id)
+                    outcome = ("not_found", None)
         except Exception:  # noqa: BLE001 — per-item isolation, counted as not found
-            return "not_found", None
+            outcome = ("not_found", None)
+
+        if shadow_runner is not None and authority is None:
+            try:
+                await shadow_runner.observe(
+                    source_track=track_identity_from_source(
+                        source_provider, track, tokens
+                    ),
+                    target_provider="ytmusic",
+                    legacy_target_id=outcome[1],
+                )
+            except Exception:  # noqa: BLE001 — shadow can never affect legacy
+                log.warning(
+                    "Shadow matching failed for %s:%s",
+                    source_provider,
+                    source_id,
+                    exc_info=True,
+                )
+        return outcome
 
     def _on_result(idx: int, result, done: int) -> None:
         kind, payload = result
@@ -226,6 +265,8 @@ async def sync_to_ytmusic(
     failure_cache: MatchFailureDatabase | None = None,
     match_cache: TrackMatchCache | None = None,
     cancel_check: Callable[[], bool] | None = None,
+    shadow_runner: ShadowMatchRunner | None = None,
+    authority: MatchAuthority | None = None,
 ) -> SyncResult:
     """Sync a source playlist/favorites into a YT Music destination playlist."""
     # Fail fast on a read-only YouTube session (official OAuth).
@@ -252,11 +293,14 @@ async def sync_to_ytmusic(
 
     matched_ids, not_found_records, cancelled = await _match_phase(
         source_tracks,
+        source_kind,
         tokens_fn,
         search_fn,
         failure_cache=failure_cache,
         match_cache=match_cache,
         cancel_check=cancel_check,
+        shadow_runner=shadow_runner,
+        authority=authority,
     )
     if cancelled:
         _write_not_found(not_found_records, target_name or source_label)
@@ -299,6 +343,8 @@ def sync_to_ytmusic_wrapper(
     failure_cache: MatchFailureDatabase | None = None,
     match_cache: TrackMatchCache | None = None,
     cancel_check: Callable[[], bool] | None = None,
+    shadow_runner: ShadowMatchRunner | None = None,
+    authority: MatchAuthority | None = None,
 ) -> SyncResult:
     return asyncio.run(
         sync_to_ytmusic(
@@ -310,5 +356,7 @@ def sync_to_ytmusic_wrapper(
             failure_cache=failure_cache,
             match_cache=match_cache,
             cancel_check=cancel_check,
+            shadow_runner=shadow_runner,
+            authority=authority,
         )
     )

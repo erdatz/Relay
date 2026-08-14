@@ -20,9 +20,17 @@ from .text import (
     normalize,
     simple,
 )
+from .telemetry import (
+    MatchObservation,
+    MatchTelemetryCollector,
+    MatchTelemetrySnapshot,
+)
 
 __all__ = [
     "JUNK_PATTERNS",
+    "MatchObservation",
+    "MatchTelemetryCollector",
+    "MatchTelemetrySnapshot",
     "canonicalize_text",
     "compact_text",
     "contains_any_junk",

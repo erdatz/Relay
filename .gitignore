@@ -2,6 +2,8 @@
 config.yml
 config.yaml
 .cache*
+.match-cache-v2.db
+shadow-*.ndjson
 .session*.yml
 .cancel
 .ytmusic_headers.json

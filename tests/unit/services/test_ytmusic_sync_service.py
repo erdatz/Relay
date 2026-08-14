@@ -1,10 +1,172 @@
 """Tests for the YT Music sync service (dedup logic)."""
 
+import asyncio
+
 import pytest
 
+from spotify_to_tidal.domain.matching.v2 import (
+    CatalogCapabilities,
+    CatalogTrack,
+    InMemoryCatalogAdapter,
+    TrackMatchingEngine,
+)
+from spotify_to_tidal.infrastructure.cache import TrackMatchCache
+from spotify_to_tidal.services.shadow_matching import (
+    ShadowComparisonCollector,
+    ShadowMatchRunner,
+)
 from spotify_to_tidal.services.ytmusic_sync_service import (
+    analyze_ytmusic_against_tidal,
     sync_ytmusic_to_tidal_wrapper,
 )
+
+
+def _tidal_shadow_runner(*tracks):
+    collector = ShadowComparisonCollector()
+    runner = ShadowMatchRunner(
+        TrackMatchingEngine(
+            {"tidal": InMemoryCatalogAdapter("tidal", list(tracks))}
+        ),
+        collector,
+    )
+    return runner, collector
+
+
+def test_analyze_shadows_quick_reject_and_cached_match_once_per_track(mocker):
+    tracks = [
+        {
+            "videoId": "junk",
+            "title": "Song (Karaoke Version)",
+            "artists": [{"name": "Artist"}],
+            "duration_seconds": 180,
+        },
+        {
+            "videoId": "cached",
+            "title": "Golden Hour",
+            "artists": [{"name": "North Harbor"}],
+            "duration_seconds": 201,
+        },
+    ]
+    mocker.patch(
+        "spotify_to_tidal.services.ytmusic_sync_service.get_playlist_tracks",
+        return_value=tracks,
+    )
+    legacy_search = mocker.patch(
+        "spotify_to_tidal.services.ytmusic_sync_service.search_tidal_candidates"
+    )
+    track_cache = TrackMatchCache()
+    track_cache.insert(("cached", 111))
+    failure_cache = mocker.Mock()
+    failure_cache.has_match_failure.return_value = False
+    runner, collector = _tidal_shadow_runner(
+        CatalogTrack(
+            provider="tidal",
+            native_id="222",
+            title="Golden Hour",
+            artists=("North Harbor",),
+            duration_ms=201_000,
+        )
+    )
+
+    matched, not_found, stats = analyze_ytmusic_against_tidal(
+        mocker.Mock(),
+        mocker.Mock(),
+        "PL1",
+        output_dir="",
+        max_workers=2,
+        track_cache=track_cache,
+        failure_cache=failure_cache,
+        shadow_runner=runner,
+    )
+
+    comparisons = {
+        item.source_id: item for item in collector.snapshot().comparisons
+    }
+    assert stats["total"] == 2
+    assert [item["yt_id"] for item in matched] == ["cached"]
+    assert [item["yt_id"] for item in not_found] == ["junk"]
+    legacy_search.assert_not_called()
+    assert set(comparisons) == {"junk", "cached"}
+    assert comparisons["junk"].legacy_status == "not_found"
+    assert comparisons["cached"].legacy_target_id == "111"
+    assert comparisons["cached"].v2_target_id == "222"
+
+
+def test_analyze_isolates_shadow_failure_per_track_and_closes_worker_loops(mocker):
+    tracks = [
+        {
+            "videoId": source_id,
+            "title": "Golden Hour",
+            "artists": [{"name": "North Harbor"}],
+            "duration_seconds": 201,
+        }
+        for source_id in ("broken", "healthy")
+    ]
+    mocker.patch(
+        "spotify_to_tidal.services.ytmusic_sync_service.get_playlist_tracks",
+        return_value=tracks,
+    )
+    legacy_search = mocker.patch(
+        "spotify_to_tidal.services.ytmusic_sync_service.search_tidal_candidates"
+    )
+    track_cache = TrackMatchCache()
+    track_cache.insert(("broken", 101))
+    track_cache.insert(("healthy", 102))
+    failure_cache = mocker.Mock()
+    failure_cache.has_match_failure.return_value = False
+
+    class _LoopRecordingAdapter:
+        provider = "tidal"
+        capabilities = CatalogCapabilities()
+
+        def __init__(self):
+            self.loops = []
+
+        async def search(self, intent):
+            self.loops.append(asyncio.get_running_loop())
+            if intent.source.native_id == "broken":
+                raise RuntimeError("shadow failure")
+            return [
+                CatalogTrack(
+                    provider="tidal",
+                    native_id="202",
+                    title="Golden Hour",
+                    artists=("North Harbor",),
+                    duration_ms=201_000,
+                )
+            ]
+
+    adapter = _LoopRecordingAdapter()
+    collector = ShadowComparisonCollector()
+    runner = ShadowMatchRunner(
+        TrackMatchingEngine({"tidal": adapter}),
+        collector,
+    )
+
+    matched, not_found, stats = analyze_ytmusic_against_tidal(
+        mocker.Mock(),
+        mocker.Mock(),
+        "PL1",
+        output_dir="",
+        max_workers=2,
+        track_cache=track_cache,
+        failure_cache=failure_cache,
+        shadow_runner=runner,
+    )
+
+    comparisons = {
+        item.source_id: item for item in collector.snapshot().comparisons
+    }
+    assert [item["yt_id"] for item in matched] == ["broken", "healthy"]
+    assert not not_found
+    assert stats["matched"] == 2
+    legacy_search.assert_not_called()
+    assert comparisons["broken"].v2_status == "error"
+    assert comparisons["broken"].legacy_target_id == "101"
+    assert comparisons["healthy"].legacy_target_id == "102"
+    assert comparisons["healthy"].v2_target_id == "202"
+    assert adapter.loops
+    assert all(loop.is_closed() for loop in adapter.loops)
 
 
 def test_sync_skips_already_present_tracks(mocker):
@@ -49,6 +211,72 @@ def test_sync_skips_already_present_tracks(mocker):
 
     # Only the new id (222) should be added; 111 was already in the playlist
     mock_add.assert_called_once_with(target_pl, [222])
+
+
+def test_sync_wrapper_propagates_shadow_without_changing_written_legacy_id(mocker):
+    yt = mocker.Mock()
+    tidal = mocker.Mock()
+    track = {
+        "videoId": "yt1",
+        "title": "Golden Hour",
+        "artists": [{"name": "North Harbor"}],
+        "duration_seconds": 201,
+    }
+    mocker.patch(
+        "spotify_to_tidal.services.ytmusic_sync_service.get_playlist_metadata",
+        return_value={"name": "test_playlist"},
+    )
+    mocker.patch(
+        "spotify_to_tidal.services.ytmusic_sync_service.get_playlist_tracks",
+        return_value=[track],
+    )
+    legacy_search = mocker.patch(
+        "spotify_to_tidal.services.ytmusic_sync_service.search_tidal_candidates"
+    )
+    target_pl = mocker.Mock()
+    target_pl.name = "test_playlist"
+    tidal.user.playlists.return_value = [target_pl]
+    mocker.patch(
+        "spotify_to_tidal.services.tidal_destination.get_all_playlist_tracks",
+        return_value=[],
+    )
+    add = mocker.patch(
+        "spotify_to_tidal.services.tidal_destination.add_multiple_tracks_to_playlist"
+    )
+    track_cache = TrackMatchCache()
+    track_cache.insert(("yt1", 111))
+    failure_cache = mocker.Mock()
+    failure_cache.has_match_failure.return_value = False
+    runner, collector = _tidal_shadow_runner(
+        CatalogTrack(
+            provider="tidal",
+            native_id="222",
+            title="Golden Hour",
+            artists=("North Harbor",),
+            duration_ms=201_000,
+        )
+    )
+
+    matched, not_found, stats, target = sync_ytmusic_to_tidal_wrapper(
+        yt,
+        tidal,
+        playlist_id="PL1",
+        output_dir="",
+        track_cache=track_cache,
+        failure_cache=failure_cache,
+        shadow_runner=runner,
+    )
+
+    comparison = collector.snapshot().comparisons[0]
+    assert target is target_pl
+    assert stats["matched"] == 1
+    assert not not_found
+    assert matched[0]["tidal_id"] == 111
+    legacy_search.assert_not_called()
+    add.assert_called_once_with(target_pl, [111])
+    assert comparison.legacy_target_id == "111"
+    assert comparison.v2_target_id == "222"
+    assert comparison.disagreement == "candidate_disagreement"
 
 
 def test_sync_governs_playlist_listing_read_and_write_calls(mocker):

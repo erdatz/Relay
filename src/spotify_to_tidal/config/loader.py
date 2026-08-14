@@ -15,7 +15,13 @@ import tempfile
 
 import yaml
 
-from .schema import SyncSettings
+from .schema import (
+    MATCHING_MODES,
+    MATCHING_ROUTES,
+    MatchingMode,
+    MatchingRoute,
+    SyncSettings,
+)
 
 __all__ = ["DEFAULT_CONFIG_PATH", "AppConfig", "load_config", "save_config"]
 
@@ -64,6 +70,30 @@ class AppConfig:
     @property
     def rate_limit(self) -> int:
         return int(self.data.get("rate_limit", 10))
+
+    # --- Matcher rollout (Phase 5) ----------------------------------------
+    def matching_mode(self, route: str) -> MatchingMode:
+        """Per-route matcher mode: ``legacy`` (default), ``shadow`` or ``v2``.
+
+        Unknown routes or unknown values degrade to ``legacy`` so a
+        typo can never silently activate a different matcher.
+        """
+        if route not in MATCHING_ROUTES:
+            return "legacy"
+        raw = (self.data.get("matching") or {}).get("routes", {}).get(route)
+        if raw in MATCHING_MODES:
+            return raw  # type: ignore[return-value]
+        return "legacy"
+
+    def set_matching_mode(self, route: str, mode: str) -> None:
+        """Set the per-route matcher mode (used by setup / tests)."""
+        if route not in MATCHING_ROUTES or mode not in MATCHING_MODES:
+            raise ValueError(f"unsupported matching route/mode: {route}/{mode}")
+        matching = dict(self.data.get("matching") or {})
+        routes = dict(matching.get("routes") or {})
+        routes[route] = mode
+        matching["routes"] = routes
+        self.data["matching"] = matching
 
     @property
     def sync_favorites_default(self) -> bool:

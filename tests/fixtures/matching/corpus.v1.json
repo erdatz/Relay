@@ -1,0 +1,176 @@
+{
+  "schema_version": 1,
+  "description": "Synthetic, non-sensitive corpus for cross-provider song matching.",
+  "cases": [
+    {
+      "id": "exact_metadata",
+      "label": "positive",
+      "tags": ["exact"],
+      "source": {"title": "Golden Hour", "artists": ["North Harbor"], "duration_ms": 201000, "isrc": "ZZAAA0000001"},
+      "candidates": [
+        {"id": "exact", "title": "Golden Hour", "artists": ["North Harbor"], "duration_ms": 201000, "isrc": "ZZAAA0000001"},
+        {"id": "distractor", "title": "Golden Hour", "artists": ["South Harbor"], "duration_ms": 244000}
+      ],
+      "expected_candidate_ids": ["exact"]
+    },
+    {
+      "id": "accent_equivalence",
+      "label": "positive",
+      "tags": ["accents", "unicode"],
+      "source": {"title": "Canción del Corazón", "artists": ["María Sol"], "duration_ms": 187000},
+      "candidates": [{"id": "accentless", "title": "Cancion del Corazon", "artists": ["Maria Sol"], "duration_ms": 188000}],
+      "expected_candidate_ids": ["accentless"]
+    },
+    {
+      "id": "unicode_cjk_exact",
+      "label": "positive",
+      "tags": ["unicode_cjk", "unicode"],
+      "source": {"title": "夜に駆ける", "artists": ["星野"], "duration_ms": 261000},
+      "candidates": [{"id": "cjk", "title": "夜に駆ける", "artists": ["星野"], "duration_ms": 261000}],
+      "expected_candidate_ids": ["cjk"]
+    },
+    {
+      "id": "featured_artist_equivalence",
+      "label": "positive",
+      "tags": ["featured_artist"],
+      "source": {"title": "Midnight Signal (feat. Nora Vale)", "artists": ["Atlas Bloom", "Nora Vale"], "duration_ms": 214000},
+      "candidates": [{"id": "featured", "title": "Midnight Signal", "artists": ["Atlas Bloom", "Nora Vale"], "duration_ms": 214000}],
+      "expected_candidate_ids": ["featured"]
+    },
+    {
+      "id": "same_remaster",
+      "label": "positive",
+      "tags": ["remaster", "version"],
+      "source": {"title": "Northern Lights", "version": "2011 Remaster", "artists": ["Paper Satellites"], "duration_ms": 232000},
+      "candidates": [{"id": "remaster", "title": "Northern Lights", "version": "2011 Remaster", "artists": ["Paper Satellites"], "duration_ms": 232000}],
+      "expected_candidate_ids": ["remaster"]
+    },
+    {
+      "id": "same_live_version",
+      "label": "positive",
+      "tags": ["live", "version"],
+      "source": {"title": "Signal Fire", "version": "Live", "artists": ["Mica Stone"], "duration_ms": 245000},
+      "candidates": [{"id": "live", "title": "Signal Fire", "version": "Live", "artists": ["Mica Stone"], "duration_ms": 246000}],
+      "expected_candidate_ids": ["live"]
+    },
+    {
+      "id": "live_version_conflict",
+      "label": "negative",
+      "tags": ["live", "version_conflict"],
+      "source": {"title": "Signal Fire", "artists": ["Mica Stone"], "duration_ms": 220000},
+      "candidates": [{"id": "wrong-live", "title": "Signal Fire", "version": "Live", "artists": ["Mica Stone"], "duration_ms": 220000}],
+      "expected_candidate_ids": []
+    },
+    {
+      "id": "remix_version_conflict",
+      "label": "negative",
+      "tags": ["remix", "version_conflict"],
+      "source": {"title": "Blue Static", "artists": ["June Arcade"], "duration_ms": 198000},
+      "candidates": [{"id": "wrong-remix", "title": "Blue Static", "version": "Club Remix", "artists": ["June Arcade"], "duration_ms": 198000}],
+      "expected_candidate_ids": []
+    },
+    {
+      "id": "acoustic_version_conflict",
+      "label": "negative",
+      "tags": ["acoustic", "version_conflict"],
+      "source": {"title": "Open Roads", "artists": ["Lantern Coast"], "duration_ms": 203000},
+      "candidates": [{"id": "wrong-acoustic", "title": "Open Roads", "version": "Acoustic", "artists": ["Lantern Coast"], "duration_ms": 203000}],
+      "expected_candidate_ids": []
+    },
+    {
+      "id": "instrumental_version_conflict",
+      "label": "negative",
+      "tags": ["instrumental", "version_conflict"],
+      "source": {"title": "Glass Rivers", "artists": ["Hollow Maps"], "duration_ms": 176000},
+      "candidates": [{"id": "wrong-instrumental", "title": "Glass Rivers", "version": "Instrumental", "artists": ["Hollow Maps"], "duration_ms": 176000}],
+      "expected_candidate_ids": []
+    },
+    {
+      "id": "cover_wrong_artist",
+      "label": "negative",
+      "tags": ["cover"],
+      "source": {"title": "Starlit Avenue", "artists": ["Velvet Transit"], "duration_ms": 225000},
+      "candidates": [{"id": "cover", "title": "Starlit Avenue", "version": "Cover", "artists": ["Tribute Ensemble"], "duration_ms": 225000}],
+      "expected_candidate_ids": []
+    },
+    {
+      "id": "common_title_wrong_artist",
+      "label": "negative",
+      "tags": ["common_title"],
+      "source": {"title": "Stay", "artists": ["Iris Avenue"], "duration_ms": 204000},
+      "candidates": [{"id": "other-stay", "title": "Stay", "artists": ["Copper Lines"], "duration_ms": 204000}],
+      "expected_candidate_ids": []
+    },
+    {
+      "id": "missing_metadata_two_plausible",
+      "label": "ambiguous",
+      "tags": ["missing_metadata", "tie"],
+      "source": {"title": "Home", "artists": [], "duration_ms": 0},
+      "candidates": [
+        {"id": "home-a", "title": "Home", "artists": ["First Artist"], "duration_ms": 190000},
+        {"id": "home-b", "title": "Home", "artists": ["Second Artist"], "duration_ms": 190000}
+      ],
+      "expected_candidate_ids": ["home-a", "home-b"]
+    },
+    {
+      "id": "duration_mismatch",
+      "label": "negative",
+      "tags": ["duration_mismatch"],
+      "source": {"title": "Long Way Down", "artists": ["Echo Meridian"], "duration_ms": 180000},
+      "candidates": [{"id": "extended", "title": "Long Way Down", "artists": ["Echo Meridian"], "duration_ms": 420000}],
+      "expected_candidate_ids": []
+    },
+    {
+      "id": "substring_in_shine",
+      "label": "negative",
+      "tags": ["substring", "confirmed_counterexample"],
+      "source": {"title": "In", "artists": ["Artist"], "duration_ms": 180000},
+      "candidates": [{"id": "shine", "title": "Shine", "artists": ["Artist"], "duration_ms": 180000}],
+      "expected_candidate_ids": []
+    },
+    {
+      "id": "artist_stopword_beatles_ventures",
+      "label": "negative",
+      "tags": ["artist_stopword", "common_title", "confirmed_counterexample"],
+      "source": {"title": "Home", "artists": ["The Beatles"], "duration_ms": 180000},
+      "candidates": [{"id": "ventures", "title": "Home", "artists": ["The Ventures"], "duration_ms": 180000}],
+      "expected_candidate_ids": []
+    },
+    {
+      "id": "conflicting_isrc",
+      "label": "negative",
+      "tags": ["isrc_conflict", "confirmed_counterexample"],
+      "applicable_routes": ["spotify_to_tidal", "tidal_to_spotify"],
+      "source": {"title": "Mirror Lake", "artists": ["Static Gardens"], "duration_ms": 211000, "isrc": "ZZAAA0000017"},
+      "candidates": [{"id": "conflict", "title": "Mirror Lake", "artists": ["Static Gardens"], "duration_ms": 211000, "isrc": "ZZBBB0000017"}],
+      "expected_candidate_ids": []
+    },
+    {
+      "id": "equal_score_tie",
+      "label": "ambiguous",
+      "tags": ["tie", "confirmed_counterexample"],
+      "source": {"title": "Parallel", "artists": ["Quiet Frames"], "duration_ms": 199000},
+      "candidates": [
+        {"id": "tie-first", "title": "Parallel", "artists": ["Quiet Frames"], "duration_ms": 199000},
+        {"id": "tie-second", "title": "Parallel", "artists": ["Quiet Frames"], "duration_ms": 199000}
+      ],
+      "expected_candidate_ids": ["tie-first", "tie-second"]
+    },
+    {
+      "id": "alive_vs_live",
+      "label": "negative",
+      "tags": ["alive", "live", "substring", "confirmed_counterexample"],
+      "source": {"title": "Alive", "artists": ["Solar Echo"], "duration_ms": 217000},
+      "candidates": [{"id": "alive-live", "title": "Alive", "version": "Live", "artists": ["Solar Echo"], "duration_ms": 217000}],
+      "expected_candidate_ids": []
+    },
+    {
+      "id": "short_artist_a_africa",
+      "label": "positive",
+      "tags": ["short_artist_prefix", "confirmed_counterexample"],
+      "source": {"title": "Africa", "artists": ["A"], "duration_ms": 250000},
+      "candidates": [{"id": "africa", "title": "Africa", "artists": ["A"], "duration_ms": 250000}],
+      "expected_candidate_ids": ["africa"]
+    }
+  ]
+}

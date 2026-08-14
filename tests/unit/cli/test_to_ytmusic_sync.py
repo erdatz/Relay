@@ -7,6 +7,10 @@ import pytest
 
 from spotify_to_tidal.cli.commands.to_ytmusic_sync import run_to_ytmusic_sync
 from spotify_to_tidal.providers.ytmusic.destination import YtMusicWriteError
+from spotify_to_tidal.services.shadow_matching import (
+    ShadowComparisonCollector,
+    ShadowMatchRunner,
+)
 
 
 def _ctx(args):
@@ -17,7 +21,10 @@ def _ctx(args):
             to_ytmusic_liked=args.get("liked", False),
             to_ytmusic_target_name=args.get("target_name", "Destino"),
         ),
-        config=SimpleNamespace(spotify={"username": "u", "client_id": "id"}),
+        config=SimpleNamespace(
+            spotify={"username": "u", "client_id": "id"},
+            matching_mode=lambda route: args.get("matching_mode", "legacy"),
+        ),
         ytmusic_headers=".ytmusic_headers.json",
         ytmusic_user=None,
         ytmusic_client_id=None,
@@ -111,3 +118,56 @@ def test_read_only_yt_session_fails_with_clear_error(mocker, capsys):
         run_to_ytmusic_sync(_ctx({}))
 
     assert _summary(capsys)["status"] == "error"
+
+
+def test_tidal_shadow_mode_builds_shadow_runner(mocker, capsys):
+    mocker.patch(
+        "spotify_to_tidal.cli.commands.to_ytmusic_sync.open_tidal_session",
+        return_value="tidal-session",
+    )
+    mocker.patch(
+        "spotify_to_tidal.cli.commands.to_ytmusic_sync.open_ytmusic_session",
+        return_value="yt-session",
+    )
+    wrapper = mocker.patch(
+        "spotify_to_tidal.cli.commands.to_ytmusic_sync.sync_to_ytmusic_wrapper",
+        return_value={"total": 0, "matched": 0, "not_found": 0},
+    )
+    runner = ShadowMatchRunner(mocker.Mock(), ShadowComparisonCollector())
+    build = mocker.patch(
+        "spotify_to_tidal.cli.commands.to_ytmusic_sync.build_destination_matcher",
+        return_value=runner,
+    )
+
+    run_to_ytmusic_sync(_ctx({"source": "tidal", "matching_mode": "shadow"}))
+
+    assert build.call_args.kwargs["route"] == "tidal_to_ytmusic"
+    assert build.call_args.kwargs["mode"] == "shadow"
+    assert build.call_args.kwargs["target_session"] == "yt-session"
+    assert build.call_args.kwargs["cache"] is not None
+    assert wrapper.call_args.kwargs["shadow_runner"] is runner
+
+
+def test_legacy_mode_passes_no_runner(mocker, capsys):
+    mocker.patch(
+        "spotify_to_tidal.cli.commands.to_ytmusic_sync.open_tidal_session",
+        return_value="tidal-session",
+    )
+    mocker.patch(
+        "spotify_to_tidal.cli.commands.to_ytmusic_sync.open_ytmusic_session",
+        return_value="yt-session",
+    )
+    wrapper = mocker.patch(
+        "spotify_to_tidal.cli.commands.to_ytmusic_sync.sync_to_ytmusic_wrapper",
+        return_value={"total": 0, "matched": 0, "not_found": 0},
+    )
+    build = mocker.patch(
+        "spotify_to_tidal.cli.commands.to_ytmusic_sync.build_destination_matcher"
+    )
+
+    run_to_ytmusic_sync(_ctx({"source": "tidal"}))
+
+    build.assert_called_once()
+    assert build.call_args.kwargs["mode"] == "legacy"
+    assert build.call_args.kwargs["cache"] is None
+    assert wrapper.call_args.kwargs["shadow_runner"] is None

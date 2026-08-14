@@ -35,7 +35,9 @@ from ..providers.spotify.search import search_spotify_tracks
 from ..providers.tidal import get_all_favorites, get_all_playlist_tracks, get_all_playlists
 from ..providers.ytmusic import get_playlist_tracks
 from .matching_runner import find_best_candidate
+from .matcher_activation import MatchAuthority
 from .pipeline import BatchCancelled, run_governed_batch
+from .shadow_matching import ShadowMatchRunner, track_identity_from_source
 from .tidal_copy_service import FAVORITES_SENTINEL
 from .tidal_destination import emit_progress
 
@@ -132,6 +134,7 @@ def _write_not_found(records: list[dict], label: str) -> None:
 
 async def _match_phase(
     source_tracks: list,
+    source_provider: str,
     tokens_fn: Callable[[object], TrackTokens],
     search_fn: Callable[[str], list[TrackTokens]],
     *,
@@ -140,8 +143,17 @@ async def _match_phase(
     cancel_check: Callable[[], bool] | None,
     max_concurrency: int,
     rate_limit: int,
+    shadow_runner: ShadowMatchRunner | None,
+    authority: MatchAuthority | None,
 ) -> tuple[list[str], list[dict], bool]:
-    """Match every source track; returns ``(matched_ids, not_found_records, cancelled)``."""
+    """Match every source track; returns ``(matched_ids, not_found_records, cancelled)``.
+
+    With ``authority`` set (v2 mode) the engine decides and its selected id
+    is the one written to the destination; legacy caches only record
+    positive facts (a v2 negative never touches the legacy failure cache,
+    so rolling back to ``legacy`` mode stays clean). With ``shadow_runner``
+    the legacy outcome stays authoritative and v2 only observes.
+    """
     matched_ids: list[str] = []
     not_found_records: list[dict] = []
 
@@ -152,24 +164,60 @@ async def _match_phase(
         tokens = tokens_fn(track)
         source_id = tokens.source_id or ""
         try:
-            if match_cache is not None and source_id and match_cache.get(source_id):
-                return "matched", match_cache.get(source_id)
-            if (
+            if authority is not None:
+                decision = await authority.decide(
+                    track_identity_from_source(source_provider, track, tokens),
+                    "spotify",
+                )
+                if decision.status in {"exact", "matched"} and decision.selected:
+                    v2_id = decision.selected.native_id
+                    if match_cache is not None:
+                        match_cache.insert((source_id, v2_id))
+                    if failure_cache is not None and source_id:
+                        failure_cache.remove_match_failure(source_id)
+                    outcome = ("matched", v2_id)
+                else:
+                    # v2 negative: never persist into the legacy failure
+                    # cache (its backoff is v2-namespaced and versioned).
+                    outcome = ("not_found", None)
+            elif match_cache is not None and source_id and match_cache.get(source_id):
+                outcome = ("matched", match_cache.get(source_id))
+            elif (
                 failure_cache is not None
                 and source_id
                 and failure_cache.has_match_failure(source_id)
             ):
-                return "not_found", None
-            best = await find_best_candidate(tokens, search_fn, limiter)
-            if best is not None and best.source_id:
-                if match_cache is not None:
-                    match_cache.insert((source_id, best.source_id))
-                return "matched", best.source_id
-            if failure_cache is not None and source_id:
-                failure_cache.cache_match_failure(source_id)
-            return "not_found", None
-        except Exception:  # noqa: BLE001 — per-item isolation, counted as not found
-            return "not_found", None
+                outcome = ("not_found", None)
+            else:
+                best = await find_best_candidate(tokens, search_fn, limiter)
+                if best is not None and best.source_id:
+                    if match_cache is not None:
+                        match_cache.insert((source_id, best.source_id))
+                    outcome = ("matched", best.source_id)
+                else:
+                    if failure_cache is not None and source_id:
+                        failure_cache.cache_match_failure(source_id)
+                    outcome = ("not_found", None)
+        except Exception:  # noqa: BLE001 — per-item isolation
+            outcome = ("not_found", None)
+
+        if shadow_runner is not None and authority is None:
+            try:
+                await shadow_runner.observe(
+                    source_track=track_identity_from_source(
+                        source_provider, track, tokens
+                    ),
+                    target_provider="spotify",
+                    legacy_target_id=outcome[1],
+                )
+            except Exception:  # noqa: BLE001 — shadow can never affect legacy
+                log.warning(
+                    "Shadow matching failed for %s:%s",
+                    source_provider,
+                    source_id,
+                    exc_info=True,
+                )
+        return outcome
 
     def _on_result(idx: int, result, done: int) -> None:
         kind, payload = result
@@ -244,8 +292,15 @@ async def sync_to_spotify(
     cancel_check: Callable[[], bool] | None = None,
     max_concurrency: int = 4,
     rate_limit: int = 4,
+    shadow_runner: ShadowMatchRunner | None = None,
+    authority: MatchAuthority | None = None,
 ) -> SyncResult:
-    """Sync a source playlist/favorites into a Spotify destination playlist."""
+    """Sync a source playlist/favorites into a Spotify destination playlist.
+
+    ``shadow_runner`` observes v2 without changing legacy decisions;
+    ``authority`` (v2 mode) makes the decision itself. At most one of them
+    should be supplied by the caller.
+    """
     source_tracks, source_label = await _load_source(source_kind, source_session, source_ref)
     if not source_tracks:
         log.info("Source has no tracks; nothing to sync.")
@@ -262,6 +317,7 @@ async def sync_to_spotify(
 
     matched_ids, not_found_records, cancelled = await _match_phase(
         source_tracks,
+        source_kind,
         tokens_fn,
         search_fn,
         failure_cache=failure_cache,
@@ -269,6 +325,8 @@ async def sync_to_spotify(
         cancel_check=cancel_check,
         max_concurrency=max_concurrency,
         rate_limit=rate_limit,
+        shadow_runner=shadow_runner,
+        authority=authority,
     )
     if cancelled:
         _write_not_found(not_found_records, target_name or source_label)
@@ -314,6 +372,8 @@ def sync_to_spotify_wrapper(
     cancel_check: Callable[[], bool] | None = None,
     max_concurrency: int = 4,
     rate_limit: int = 4,
+    shadow_runner: ShadowMatchRunner | None = None,
+    authority: MatchAuthority | None = None,
 ) -> SyncResult:
     return asyncio.run(
         sync_to_spotify(
@@ -327,5 +387,7 @@ def sync_to_spotify_wrapper(
             cancel_check=cancel_check,
             max_concurrency=max_concurrency,
             rate_limit=rate_limit,
+            shadow_runner=shadow_runner,
+            authority=authority,
         )
     )

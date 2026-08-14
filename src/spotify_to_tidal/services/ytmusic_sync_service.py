@@ -33,6 +33,7 @@ from typing import TYPE_CHECKING, Any, Callable
 from ..domain.exports import write_match_csv, write_not_found_txt
 from ..domain.matching.config import DEFAULT_MATCHING_CONFIG, MatchingConfig
 from ..domain.matching.junk_filter import JUNK_PATTERNS, is_junk_title
+from ..domain.matching.track_tokens import from_ytmusic
 from ..domain.matching.ytmusic_tidal import SCORE_THRESHOLD
 from ..domain.models import SyncResult, TrackRecord
 from ..infrastructure.cache import (
@@ -55,8 +56,10 @@ from ..providers.ytmusic import (
     yt_duration_ms,
 )
 from ..providers.ytmusic.search import StrategyTelemetry
+from .matcher_activation import MatchAuthority
 from .pipeline import run_thread_batch
 from .protocols import TidalSession, YTMusicSession
+from .shadow_matching import ShadowMatchRunner, track_identity_from_source
 from .tidal_destination import add_missing_tracks, dedupe_ids, find_or_create_playlist
 
 if TYPE_CHECKING:
@@ -250,6 +253,8 @@ def analyze_ytmusic_against_tidal(
     failure_cache: MatchFailureDatabase | None = None,
     request_governor: AdaptiveRequestGovernor | None = None,
     matching_config: MatchingConfig | None = None,
+    shadow_runner: ShadowMatchRunner | None = None,
+    authority: MatchAuthority | None = None,
 ) -> tuple[list[TrackRecord], list[TrackRecord], SyncResult]:
     """Match every YT Music track against Tidal without creating a playlist.
 
@@ -314,22 +319,109 @@ def analyze_ytmusic_against_tidal(
             if progress_callback:
                 progress_callback(done, total, record)
 
+        def _observe_shadow(track: dict, legacy_target_id: object | None) -> None:
+            if shadow_runner is None:
+                return
+            try:
+                asyncio.run(
+                    shadow_runner.observe(
+                        source_track=track_identity_from_source(
+                            "ytmusic", track, from_ytmusic(track)
+                        ),
+                        target_provider="tidal",
+                        legacy_target_id=legacy_target_id,
+                    )
+                )
+            except Exception:  # noqa: BLE001 — shadow can never affect legacy
+                log.warning(
+                    "Shadow matching failed for ytmusic:%s",
+                    track.get("videoId", ""),
+                    exc_info=True,
+                )
+
+        def _decide_v2(track: dict) -> tuple[TrackRecord, bool]:
+            """Authoritative v2 decision for one YT track (thread-safe via
+            a fresh event loop per worker, like shadow)."""
+            yt_id = track.get("videoId", "")
+            yt_title = track.get("title", "Unknown")
+            yt_artists = yt_artist_names(track)
+            base = {
+                "yt_id": yt_id,
+                "yt_title": yt_title,
+                "yt_artists": yt_artists,
+                "yt_url": f"https://music.youtube.com/watch?v={yt_id}",
+                "yt_duration": yt_duration_ms(track),
+            }
+            if skip_junk and is_junk_title(yt_title, JUNK_PATTERNS):
+                return {**base, "reason": "junk-pattern in source title"}, False
+            try:
+                decision = asyncio.run(
+                    authority.decide(
+                        track_identity_from_source(
+                            "ytmusic", track, from_ytmusic(track)
+                        ),
+                        "tidal",
+                    )
+                )
+            except Exception:  # noqa: BLE001 — per-track isolation
+                log.warning(
+                    "v2 matching failed for ytmusic:%s",
+                    yt_id,
+                    exc_info=True,
+                )
+                return {**base, "reason": "v2-error"}, False
+            if decision.status in {"exact", "matched"} and decision.selected:
+                tidal_id = decision.selected.native_id
+                if yt_id and track_cache is not None:
+                    track_cache.insert((yt_id, tidal_id))
+                if yt_id and failure_cache is not None:
+                    failure_cache.remove_match_failure(yt_id)
+                return (
+                    {
+                        **base,
+                        "tidal_id": tidal_id,
+                        "tidal_title": decision.selected.title,
+                        "tidal_artist": ", ".join(decision.selected.artists),
+                        "tidal_url": "",
+                        "score": round(decision.top1_score or 0.0, 2),
+                    },
+                    True,
+                )
+            return {**base, "reason": "v2-not-found"}, False
+
+        def _process_with_shadow(
+            track: dict, _limiter: object | None
+        ) -> tuple[TrackRecord, bool]:
+            if authority is not None:
+                return _decide_v2(track)
+            try:
+                result = _process_one_track(
+                    track,
+                    tidal_session,
+                    skip_junk,
+                    stats=search_stats,
+                    track_cache=track_cache,
+                    failure_cache=failure_cache,
+                    request_governor=request_governor,
+                    matching_config=matching_config,
+                )
+            except Exception:  # noqa: BLE001 — preserve legacy per-track isolation
+                _observe_shadow(track, None)
+                raise
+            record, is_matched = result
+            _observe_shadow(
+                track,
+                record.get("tidal_id") if is_matched else None,
+            )
+            return result
+
         # Fan-out gobernado compartido (services.pipeline, variante síncrona):
         # mismo orden, aislamiento de errores y callback de progreso por
         # track que el ThreadPoolExecutor legacy. El scoring/search es
         # síncrono y el governor adaptativo gobierna cada llamada Tidal.
         results = run_thread_batch(
             yt_tracks,
-            lambda track, limiter: _process_one_track(
-                track,
-                tidal_session,
-                skip_junk,
-                stats=search_stats,
-                track_cache=track_cache,
-                failure_cache=failure_cache,
-                request_governor=request_governor,
-                matching_config=matching_config,
-            ),
+            _process_with_shadow,
             max_workers=workers,
             on_result=_on_result,
         )
@@ -385,6 +477,8 @@ def sync_ytmusic_to_tidal_wrapper(
     failure_cache: MatchFailureDatabase | None = None,
     request_governor: AdaptiveRequestGovernor | None = None,
     matching_config: MatchingConfig | None = None,
+    shadow_runner: ShadowMatchRunner | None = None,
+    authority: MatchAuthority | None = None,
 ) -> tuple[list[TrackRecord], list[TrackRecord], SyncResult, tidalapi.UserPlaylist]:
     """Sync (sync API). Use :func:`sync_ytmusic_to_tidal` for the async variant.
 
@@ -404,6 +498,8 @@ def sync_ytmusic_to_tidal_wrapper(
             failure_cache=failure_cache,
             request_governor=request_governor,
             matching_config=matching_config,
+            shadow_runner=shadow_runner,
+            authority=authority,
         )
     )
 
@@ -420,6 +516,8 @@ async def sync_ytmusic_to_tidal(
     failure_cache: MatchFailureDatabase | None = None,
     request_governor: AdaptiveRequestGovernor | None = None,
     matching_config: MatchingConfig | None = None,
+    shadow_runner: ShadowMatchRunner | None = None,
+    authority: MatchAuthority | None = None,
 ) -> tuple[list[TrackRecord], list[TrackRecord], SyncResult, tidalapi.UserPlaylist]:
     """Analyze + create/find Tidal playlist + add matched tracks (dedup-aware)."""
     pl_meta = get_playlist_metadata(yt_session, playlist_id)
@@ -436,6 +534,8 @@ async def sync_ytmusic_to_tidal(
         failure_cache=failure_cache,
         request_governor=request_governor,
         matching_config=matching_config,
+        shadow_runner=shadow_runner,
+        authority=authority,
     )
 
     unavailable = int(stats.get("tidal_unavailable", 0))

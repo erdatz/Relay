@@ -1,0 +1,357 @@
+{
+  "schema_version": 1,
+  "description": "Synthetic training corpus for Phase 4 policy calibration. The v1 corpus stays the held-out validation set.",
+  "cases": [
+    {
+      "id": "train_exact_metadata",
+      "label": "positive",
+      "tags": ["exact"],
+      "source": {"title": "Neon Reverie", "artists": ["Cobalt Bloom"], "duration_ms": 228000, "isrc": "ZZTRAIN000001"},
+      "candidates": [
+        {"id": "exact", "title": "Neon Reverie", "artists": ["Cobalt Bloom"], "duration_ms": 228000, "isrc": "ZZTRAIN000001"},
+        {"id": "distractor", "title": "Neon Reverie", "artists": ["Amber Fields"], "duration_ms": 228000}
+      ],
+      "expected_candidate_ids": ["exact"]
+    },
+    {
+      "id": "train_typo_tolerance",
+      "label": "ambiguous",
+      "tags": ["typo"],
+      "source": {"title": "Paper Planes on Fire", "artists": ["The Harbor Lights"], "duration_ms": 214000},
+      "candidates": [{"id": "typo", "title": "Paper Plane on Fire", "artists": ["Harbor Lights"], "duration_ms": 214000}],
+      "expected_candidate_ids": ["typo"]
+    },
+    {
+      "id": "train_ampersand_vs_and",
+      "label": "ambiguous",
+      "tags": ["punctuation"],
+      "source": {"title": "Salt & Sorrow", "artists": ["Tidewater"], "duration_ms": 189000},
+      "candidates": [{"id": "and", "title": "Salt and Sorrow", "artists": ["Tidewater"], "duration_ms": 189000}],
+      "expected_candidate_ids": ["and"]
+    },
+    {
+      "id": "train_title_case_insensitive",
+      "label": "positive",
+      "tags": ["case"],
+      "source": {"title": "midnight corridor", "artists": ["Glass Lantern"], "duration_ms": 243000},
+      "candidates": [{"id": "case", "title": "Midnight Corridor", "artists": ["Glass Lantern"], "duration_ms": 243000}],
+      "expected_candidate_ids": ["case"]
+    },
+    {
+      "id": "train_duration_small_delta",
+      "label": "positive",
+      "tags": ["duration"],
+      "source": {"title": "Vertical Garden", "artists": ["Mono Orbit"], "duration_ms": 210000},
+      "candidates": [{"id": "near", "title": "Vertical Garden", "artists": ["Mono Orbit"], "duration_ms": 212000}],
+      "expected_candidate_ids": ["near"]
+    },
+    {
+      "id": "train_featured_in_source_only",
+      "label": "positive",
+      "tags": ["featured_artist"],
+      "source": {"title": "Slow Current (feat. Ivy Lane)", "artists": ["Delta Study"], "duration_ms": 197000},
+      "candidates": [{"id": "featured", "title": "Slow Current", "artists": ["Delta Study", "Ivy Lane"], "duration_ms": 197000}],
+      "expected_candidate_ids": ["featured"]
+    },
+    {
+      "id": "train_same_remix_tag",
+      "label": "positive",
+      "tags": ["remix", "version"],
+      "source": {"title": "Static Bloom", "version": "Radio Mix", "artists": ["Neon Coast"], "duration_ms": 233000},
+      "candidates": [{"id": "remix", "title": "Static Bloom", "version": "Radio Mix", "artists": ["Neon Coast"], "duration_ms": 233000}],
+      "expected_candidate_ids": ["remix"]
+    },
+    {
+      "id": "train_album_evidence_secondary",
+      "label": "ambiguous",
+      "tags": ["album"],
+      "source": {"title": "Cartography", "artists": ["Northern Atlas"], "duration_ms": 251000, "album": "Maps of Home", "track_number": 3, "year": 2019},
+      "candidates": [
+        {"id": "album", "title": "Cartography", "artists": ["Northern Atlas"], "duration_ms": 251000, "album": "Maps of Home", "track_number": 3, "year": 2019},
+        {"id": "single", "title": "Cartography", "artists": ["Northern Atlas"], "duration_ms": 250000}
+      ],
+      "expected_candidate_ids": ["album", "single"]
+    },
+    {
+      "id": "train_yt_channel_noise",
+      "label": "positive",
+      "tags": ["ytmusic"],
+      "source": {"title": "Afterimage", "artists": ["Hollow Coves"], "duration_ms": 205000},
+      "candidates": [{"id": "topic", "title": "Afterimage", "artists": ["Hollow Coves"], "duration_ms": 205000, "metadata_quality": "low"}],
+      "expected_candidate_ids": ["topic"]
+    },
+    {
+      "id": "train_japanese_equivalence",
+      "label": "positive",
+      "tags": ["unicode_cjk", "unicode"],
+      "source": {"title": "春を告げる", "artists": ["yama"], "duration_ms": 232000},
+      "candidates": [{"id": "cjk", "title": "春を告げる", "artists": ["yama"], "duration_ms": 232000}],
+      "expected_candidate_ids": ["cjk"]
+    },
+    {
+      "id": "train_accented_artist_single_name",
+      "label": "positive",
+      "tags": ["accents", "unicode"],
+      "source": {"title": "Alfonsina", "artists": ["José González"], "duration_ms": 258000},
+      "candidates": [{"id": "accentless", "title": "Alfonsina", "artists": ["Jose Gonzalez"], "duration_ms": 258000}],
+      "expected_candidate_ids": ["accentless"]
+    },
+    {
+      "id": "train_word_order_artist",
+      "label": "positive",
+      "tags": ["artist"],
+      "source": {"title": "Tidal Memory", "artists": ["Garden City Movement"], "duration_ms": 221000},
+      "candidates": [{"id": "order", "title": "Tidal Memory", "artists": ["City Garden Movement"], "duration_ms": 221000}],
+      "expected_candidate_ids": ["order"]
+    },
+    {
+      "id": "train_substring_title_negative",
+      "label": "negative",
+      "tags": ["substring"],
+      "source": {"title": "Run", "artists": ["Pale Waves"], "duration_ms": 190000},
+      "candidates": [{"id": "runners", "title": "Runners", "artists": ["Pale Waves"], "duration_ms": 190000}],
+      "expected_candidate_ids": []
+    },
+    {
+      "id": "train_same_title_different_artist",
+      "label": "negative",
+      "tags": ["common_title"],
+      "source": {"title": "Echoes", "artists": ["Northbound"], "duration_ms": 224000},
+      "candidates": [{"id": "other", "title": "Echoes", "artists": ["Southbound"], "duration_ms": 224000}],
+      "expected_candidate_ids": []
+    },
+    {
+      "id": "train_similar_artist_partial_token",
+      "label": "negative",
+      "tags": ["artist_partial"],
+      "source": {"title": "Lighthouse", "artists": ["The Beacons"], "duration_ms": 235000},
+      "candidates": [{"id": "similar", "title": "Lighthouse", "artists": ["Beacon"], "duration_ms": 235000}],
+      "expected_candidate_ids": []
+    },
+    {
+      "id": "train_short_artist_collision",
+      "label": "negative",
+      "tags": ["short_artist"],
+      "source": {"title": "Voyage", "artists": ["K"], "duration_ms": 244000},
+      "candidates": [{"id": "kay", "title": "Voyage", "artists": ["Kay"], "duration_ms": 244000}],
+      "expected_candidate_ids": []
+    },
+    {
+      "id": "train_isrc_conflict",
+      "label": "negative",
+      "tags": ["isrc_conflict"],
+      "source": {"title": "Magnetic North", "artists": ["Iron Atlas"], "duration_ms": 216000, "isrc": "ZZTRAIN000017"},
+      "candidates": [{"id": "conflict", "title": "Magnetic North", "artists": ["Iron Atlas"], "duration_ms": 216000, "isrc": "ZZTRAIN000018"}],
+      "expected_candidate_ids": []
+    },
+    {
+      "id": "train_live_version_conflict",
+      "label": "negative",
+      "tags": ["live", "version_conflict"],
+      "source": {"title": "Undertow", "artists": ["Riptide Cinema"], "duration_ms": 229000},
+      "candidates": [{"id": "live", "title": "Undertow", "version": "Live", "artists": ["Riptide Cinema"], "duration_ms": 229000}],
+      "expected_candidate_ids": []
+    },
+    {
+      "id": "train_cover_different_artist",
+      "label": "negative",
+      "tags": ["cover"],
+      "source": {"title": "Wavelength", "artists": ["Baseline Theory"], "duration_ms": 213000},
+      "candidates": [{"id": "cover", "title": "Wavelength", "version": "Cover", "artists": ["Cover Band Collective"], "duration_ms": 213000}],
+      "expected_candidate_ids": []
+    },
+    {
+      "id": "train_duration_incompatible",
+      "label": "negative",
+      "tags": ["duration_mismatch"],
+      "source": {"title": "Gravity Well", "artists": ["Orbital Field"], "duration_ms": 182000},
+      "candidates": [{"id": "long", "title": "Gravity Well", "artists": ["Orbital Field"], "duration_ms": 380000}],
+      "expected_candidate_ids": []
+    },
+    {
+      "id": "train_remix_version_conflict",
+      "label": "negative",
+      "tags": ["remix", "version_conflict"],
+      "source": {"title": "Signal Line", "artists": ["Copper Ridge"], "duration_ms": 208000},
+      "candidates": [{"id": "remix", "title": "Signal Line", "version": "Extended Remix", "artists": ["Copper Ridge"], "duration_ms": 208000}],
+      "expected_candidate_ids": []
+    },
+    {
+      "id": "train_ambiguous_tight_margin",
+      "label": "ambiguous",
+      "tags": ["tie"],
+      "source": {"title": "Halcyon", "artists": ["Night Circuit"], "duration_ms": 226000},
+      "candidates": [
+        {"id": "a", "title": "Halcyon", "artists": ["Night Circuit"], "duration_ms": 226000},
+        {"id": "b", "title": "Halcyon", "artists": ["Night Circuit"], "duration_ms": 226000}
+      ],
+      "expected_candidate_ids": ["a", "b"]
+    },
+    {
+      "id": "train_ambiguous_missing_artist",
+      "label": "ambiguous",
+      "tags": ["missing_metadata"],
+      "source": {"title": "Solstice", "artists": [], "duration_ms": 0},
+      "candidates": [
+        {"id": "one", "title": "Solstice", "artists": ["First Act"], "duration_ms": 200000},
+        {"id": "two", "title": "Solstice", "artists": ["Second Act"], "duration_ms": 200000}
+      ],
+      "expected_candidate_ids": ["one", "two"]
+    },
+    {
+      "id": "train_same_artist_featured_order_swap",
+      "label": "ambiguous",
+      "tags": ["featured_artist"],
+      "source": {"title": "Blue Hour (with Mara Voss)", "artists": ["Julian Oates"], "duration_ms": 219000},
+      "candidates": [{"id": "swap", "title": "Blue Hour", "artists": ["Mara Voss", "Julian Oates"], "duration_ms": 219000}],
+      "expected_candidate_ids": ["swap"]
+    },
+    {
+      "id": "train_remaster_equivalence",
+      "label": "positive",
+      "tags": ["remaster", "version"],
+      "source": {"title": "Old Harbor", "version": "Remastered 2020", "artists": ["Sailing Club"], "duration_ms": 241000},
+      "candidates": [{"id": "remaster", "title": "Old Harbor", "version": "Remastered 2020", "artists": ["Sailing Club"], "duration_ms": 241000}],
+      "expected_candidate_ids": ["remaster"]
+    },
+    {
+      "id": "train_instrumental_no_artist_match",
+      "label": "negative",
+      "tags": ["instrumental", "version_conflict"],
+      "source": {"title": "Dune Drift", "artists": ["Sahara Sound"], "duration_ms": 202000},
+      "candidates": [{"id": "instrumental", "title": "Dune Drift", "version": "Instrumental", "artists": ["Sahara Sound"], "duration_ms": 202000}],
+      "expected_candidate_ids": []
+    },
+    {
+      "id": "train_title_common_word_multiple_candidates",
+      "label": "negative",
+      "tags": ["common_title", "multiple"],
+      "source": {"title": "Dreams", "artists": ["Veil Theory"], "duration_ms": 231000},
+      "candidates": [
+        {"id": "v1", "title": "Dreams", "artists": ["Other Act"], "duration_ms": 231000},
+        {"id": "v2", "title": "Dreams", "artists": ["Yet Another"], "duration_ms": 231000}
+      ],
+      "expected_candidate_ids": []
+    },
+    {
+      "id": "train_yt_duration_seconds_equivalent",
+      "label": "positive",
+      "tags": ["ytmusic", "duration"],
+      "source": {"title": "Fever Dream", "artists": ["Midnight Arcade"], "duration_ms": 213000},
+      "candidates": [{"id": "seconds", "title": "Fever Dream", "artists": ["Midnight Arcade"], "duration_ms": 213000}],
+      "expected_candidate_ids": ["seconds"]
+    },
+    {
+      "id": "train_acapella_conflict",
+      "label": "negative",
+      "tags": ["acapella", "version_conflict"],
+      "source": {"title": "Chorus Line", "artists": ["Vocal Grid"], "duration_ms": 195000},
+      "candidates": [{"id": "acapella", "title": "Chorus Line", "version": "A Cappella", "artists": ["Vocal Grid"], "duration_ms": 195000}],
+      "expected_candidate_ids": []
+    },
+    {
+      "id": "train_artist_the_vs_no_the",
+      "label": "positive",
+      "tags": ["artist_stopword"],
+      "source": {"title": "Horizon", "artists": ["The North Stars"], "duration_ms": 227000},
+      "candidates": [{"id": "north", "title": "Horizon", "artists": ["North Stars"], "duration_ms": 227000}],
+      "expected_candidate_ids": ["north"]
+    },
+    {
+      "id": "train_artist_the_vs_other_the",
+      "label": "negative",
+      "tags": ["artist_stopword"],
+      "source": {"title": "Horizon", "artists": ["The North Stars"], "duration_ms": 227000},
+      "candidates": [{"id": "south", "title": "Horizon", "artists": ["The South Stars"], "duration_ms": 227000}],
+      "expected_candidate_ids": []
+    },
+    {
+      "id": "train_ambiguous_score_gap_small",
+      "label": "ambiguous",
+      "tags": ["margin"],
+      "source": {"title": "Meridian", "artists": ["Cross Harbor"], "duration_ms": 218000},
+      "candidates": [
+        {"id": "best", "title": "Meridian", "artists": ["Cross Harbor"], "duration_ms": 218000},
+        {"id": "close", "title": "Meridian", "artists": ["Cross Harbor"], "duration_ms": 223000}
+      ],
+      "expected_candidate_ids": ["best", "close"]
+    },
+    {
+      "id": "train_ft_spelling_equivalence",
+      "label": "positive",
+      "tags": ["featured_artist", "punctuation"],
+      "source": {"title": "Twin Signals (ft. Nova Rae)", "artists": ["Polar Circuit"], "duration_ms": 240000},
+      "candidates": [{"id": "feat", "title": "Twin Signals", "artists": ["Polar Circuit", "Nova Rae"], "duration_ms": 240000}],
+      "expected_candidate_ids": ["feat"]
+    },
+    {
+      "id": "train_same_title_same_artist_short_duration_gap",
+      "label": "positive",
+      "tags": ["duration"],
+      "source": {"title": "Cascade", "artists": ["Riverstone"], "duration_ms": 194000},
+      "candidates": [{"id": "gap", "title": "Cascade", "artists": ["Riverstone"], "duration_ms": 202000}],
+      "expected_candidate_ids": ["gap"]
+    },
+    {
+      "id": "train_karaoke_conflict",
+      "label": "negative",
+      "tags": ["karaoke", "version_conflict"],
+      "source": {"title": "Singularity", "artists": ["Black Hole Choir"], "duration_ms": 236000},
+      "candidates": [{"id": "karaoke", "title": "Singularity", "version": "Karaoke", "artists": ["Black Hole Choir"], "duration_ms": 236000}],
+      "expected_candidate_ids": []
+    },
+    {
+      "id": "train_missing_duration_both_sides",
+      "label": "positive",
+      "tags": ["missing_metadata"],
+      "source": {"title": "Last Transmission", "artists": ["Radio Ghost"], "duration_ms": 0},
+      "candidates": [{"id": "noduration", "title": "Last Transmission", "artists": ["Radio Ghost"], "duration_ms": 0}],
+      "expected_candidate_ids": ["noduration"]
+    },
+    {
+      "id": "train_homograph_title_conflict",
+      "label": "negative",
+      "tags": ["common_title"],
+      "source": {"title": "Union", "artists": ["Steel Works"], "duration_ms": 209000},
+      "candidates": [{"id": "labor", "title": "Union", "artists": ["Labor Choir"], "duration_ms": 209000}],
+      "expected_candidate_ids": []
+    },
+    {
+      "id": "train_same_isrc_diff_metadata",
+      "label": "positive",
+      "tags": ["isrc", "exact"],
+      "source": {"title": "Waverider", "artists": ["Surf Syntax"], "duration_ms": 217000, "isrc": "ZZTRAIN000036"},
+      "candidates": [
+        {"id": "localized", "title": "Ondas del Mar", "artists": ["Sintaxis de Surf"], "duration_ms": 216000, "isrc": "ZZTRAIN000036"}
+      ],
+      "expected_candidate_ids": ["localized"]
+    },
+    {
+      "id": "train_sped_up_conflict",
+      "label": "negative",
+      "tags": ["sped_up", "version_conflict"],
+      "source": {"title": "Night Bus", "artists": ["Transit Lines"], "duration_ms": 223000},
+      "candidates": [{"id": "sped", "title": "Night Bus", "version": "Sped Up", "artists": ["Transit Lines"], "duration_ms": 223000}],
+      "expected_candidate_ids": []
+    },
+    {
+      "id": "train_featured_artist_only_difference",
+      "label": "positive",
+      "tags": ["featured_artist"],
+      "source": {"title": "Glass Harbor", "artists": ["Main Act"], "duration_ms": 212000},
+      "candidates": [{"id": "feat-only", "title": "Glass Harbor", "artists": ["Main Act", "Different Feat"], "duration_ms": 212000}],
+      "expected_candidate_ids": ["feat-only"]
+    },
+    {
+      "id": "train_ambiguous_metadata_quality",
+      "label": "ambiguous",
+      "tags": ["metadata_quality", "ytmusic"],
+      "source": {"title": "Polaroid", "artists": ["Instant Film"], "duration_ms": 230000},
+      "candidates": [
+        {"id": "topic-a", "title": "Polaroid", "artists": ["Instant Film"], "duration_ms": 230000, "metadata_quality": "low"},
+        {"id": "topic-b", "title": "Polaroid", "artists": ["Instant Film"], "duration_ms": 230000, "metadata_quality": "low"}
+      ],
+      "expected_candidate_ids": ["topic-a", "topic-b"]
+    }
+  ]
+}

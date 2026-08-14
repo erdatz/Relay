@@ -4,13 +4,25 @@ The destination requires a manual ytmusicapi session — a read-only
 YouTube Data session must fail fast with a clear error.
 """
 
+import asyncio
 from types import SimpleNamespace
 
 import pytest
 
+from spotify_to_tidal.domain.matching.v2 import (
+    CatalogCapabilities,
+    CatalogTrack,
+    InMemoryCatalogAdapter,
+    TrackMatchingEngine,
+)
 from spotify_to_tidal.infrastructure.cache import MatchFailureDatabase, TrackMatchCache
 from spotify_to_tidal.providers.ytmusic.destination import YtMusicWriteError
+from spotify_to_tidal.services.shadow_matching import (
+    ShadowComparisonCollector,
+    ShadowMatchRunner,
+)
 from spotify_to_tidal.services.ytmusic_destination_sync_service import (
+    sync_to_ytmusic,
     sync_to_ytmusic_wrapper,
 )
 
@@ -131,6 +143,139 @@ class TestSpotifyToYtmusic:
         ]
         assert failure_db.has_match_failure("sp1")
 
+    def test_cached_legacy_failure_is_shadowed_without_becoming_a_match(
+        self, mocker, tmp_path
+    ):
+        mocker.patch(
+            "spotify_to_tidal.services.ytmusic_destination_sync_service.fetch_favorite_tracks",
+            return_value=[_spotify_track("sp1", "Golden Hour", ("North Harbor",))],
+        )
+        legacy_search = mocker.patch(
+            "spotify_to_tidal.services.ytmusic_destination_sync_service.search_ytmusic_songs"
+        )
+        yt = _manual_yt(mocker)
+        _patch_providers(mocker)
+        mocker.patch(
+            "spotify_to_tidal.services.ytmusic_destination_sync_service.find_or_create_playlist_by_name",
+            return_value="yt-pl-new",
+        )
+        failure_db = MatchFailureDatabase(str(tmp_path / "f.db"))
+        failure_db.cache_match_failure("sp1")
+        collector = ShadowComparisonCollector()
+        runner = ShadowMatchRunner(
+            TrackMatchingEngine(
+                {
+                    "ytmusic": InMemoryCatalogAdapter(
+                        "ytmusic",
+                        [
+                            CatalogTrack(
+                                provider="ytmusic",
+                                native_id="youtube-v2",
+                                title="Golden Hour",
+                                artists=("North Harbor",),
+                                duration_ms=200_000,
+                            )
+                        ],
+                    )
+                }
+            ),
+            collector,
+        )
+
+        stats = sync_to_ytmusic_wrapper(
+            "spotify",
+            mocker.Mock(),
+            yt,
+            "Liked Songs",
+            "Destino",
+            failure_cache=failure_db,
+            shadow_runner=runner,
+        )
+
+        comparison = collector.snapshot().comparisons[0]
+        assert stats == {"total": 0, "matched": 0, "not_found": 1}
+        assert failure_db.has_match_failure("sp1")
+        legacy_search.assert_not_called()
+        yt.add_playlist_items.assert_not_called()
+        assert comparison.legacy_status == "not_found"
+        assert comparison.v2_status == "matched"
+        assert comparison.disagreement == "legacy_not_found_v2_match"
+
+    def test_cached_legacy_match_is_shadowed_with_canonical_spotify_metadata(
+        self, mocker
+    ):
+        source_track = _spotify_track("sp1", "Golden Hour", ("North Harbor",))
+        source_track.update(
+            {
+                "version": "Acoustic",
+                "album": {"name": "Signals", "release_date": "2024-03-01"},
+                "track_number": 3,
+            }
+        )
+        mocker.patch(
+            "spotify_to_tidal.services.ytmusic_destination_sync_service.fetch_favorite_tracks",
+            return_value=[source_track],
+        )
+        legacy_search = mocker.patch(
+            "spotify_to_tidal.services.ytmusic_destination_sync_service.search_ytmusic_songs"
+        )
+        yt = _manual_yt(mocker)
+        _patch_providers(mocker)
+        mocker.patch(
+            "spotify_to_tidal.services.ytmusic_destination_sync_service.find_or_create_playlist_by_name",
+            return_value="yt-pl-new",
+        )
+        match_cache = TrackMatchCache()
+        match_cache.insert(("sp1", "youtube-legacy"))
+        collector = ShadowComparisonCollector()
+        runner = ShadowMatchRunner(
+            TrackMatchingEngine(
+                {
+                    "ytmusic": InMemoryCatalogAdapter(
+                        "ytmusic",
+                        [
+                            CatalogTrack(
+                                provider="ytmusic",
+                                native_id="youtube-v2",
+                                title="Golden Hour",
+                                artists=("North Harbor",),
+                                duration_ms=200_000,
+                                version="Acoustic",
+                                album="Signals",
+                                track_number=3,
+                                year=2024,
+                                metadata_quality="high",
+                            )
+                        ],
+                    )
+                }
+            ),
+            collector,
+        )
+
+        stats = sync_to_ytmusic_wrapper(
+            "spotify",
+            mocker.Mock(),
+            yt,
+            "Liked Songs",
+            "Destino",
+            match_cache=match_cache,
+            shadow_runner=runner,
+        )
+
+        comparison = collector.snapshot().comparisons[0]
+        assert stats == {"total": 1, "matched": 1, "not_found": 0}
+        legacy_search.assert_not_called()
+        yt.add_playlist_items.assert_called_once_with(
+            "yt-pl-new", ["youtube-legacy"]
+        )
+        assert comparison.legacy_target_id == "youtube-legacy"
+        assert comparison.source_track.version == "Acoustic"
+        assert comparison.source_track.album == "Signals"
+        assert comparison.source_track.track_number == 3
+        assert comparison.source_track.year == 2024
+        assert comparison.source_track.metadata_quality == "high"
+
 
 class TestTidalToYtmusic:
     def test_favorites_source_matches(self, mocker, tmp_path):
@@ -213,3 +358,121 @@ class TestTidalToYtmusic:
         assert stats["total"] == 1
         assert stats["matched"] == 1
         assert yt.add_playlist_items.call_args.args[1] == ["v2"]
+
+    def test_shadow_preserves_tidal_version_without_overriding_legacy(
+        self, mocker
+    ):
+        source = mocker.Mock()
+        source_track = SimpleNamespace(
+            id=7,
+            name="Golden Hour",
+            artists=[SimpleNamespace(name="North Harbor")],
+            duration=201.0,
+            isrc=None,
+            version="Live",
+            album=SimpleNamespace(name="Signals", release_date="2024-03-01"),
+            track_num=1,
+        )
+        mocker.patch(
+            "spotify_to_tidal.services.ytmusic_destination_sync_service.get_all_favorites",
+            return_value=[source_track],
+        )
+        mocker.patch(
+            "spotify_to_tidal.services.ytmusic_destination_sync_service.search_ytmusic_songs",
+            return_value=[
+                _yt_candidate("youtube-legacy", "Golden Hour", ("North Harbor",), 201)
+            ],
+        )
+        yt = _manual_yt(mocker)
+        _patch_providers(mocker)
+        mocker.patch(
+            "spotify_to_tidal.services.ytmusic_destination_sync_service.find_or_create_playlist_by_name",
+            return_value="yt-pl-new",
+        )
+        collector = ShadowComparisonCollector()
+        runner = ShadowMatchRunner(
+            TrackMatchingEngine(
+                {
+                    "ytmusic": InMemoryCatalogAdapter(
+                        "ytmusic",
+                        [
+                            CatalogTrack(
+                                provider="ytmusic",
+                                native_id="youtube-v2-studio",
+                                title="Golden Hour",
+                                artists=("North Harbor",),
+                                duration_ms=201_000,
+                            )
+                        ],
+                    )
+                }
+            ),
+            collector,
+        )
+
+        stats = sync_to_ytmusic_wrapper(
+            "tidal",
+            source,
+            yt,
+            "Favorites / Tracks",
+            "Destino",
+            shadow_runner=runner,
+        )
+
+        comparison = collector.snapshot().comparisons[0]
+        assert stats == {"total": 1, "matched": 1, "not_found": 0}
+        assert comparison.v2_status == "not_found"
+        assert comparison.disagreement == "legacy_match_v2_not_found"
+        assert comparison.source_track.version == "Live"
+        assert comparison.source_track.album == "Signals"
+        assert comparison.source_track.track_number == 1
+        assert comparison.source_track.year == 2024
+        assert comparison.source_track.metadata_quality == "high"
+        yt.add_playlist_items.assert_called_once_with(
+            "yt-pl-new", ["youtube-legacy"]
+        )
+
+
+def test_async_api_isolates_shadow_errors_from_the_legacy_result(mocker):
+    class BrokenYtMusicCatalog:
+        provider = "ytmusic"
+        capabilities = CatalogCapabilities()
+
+        async def search(self, _intent):
+            raise RuntimeError("shadow catalog exploded")
+
+    mocker.patch(
+        "spotify_to_tidal.services.ytmusic_destination_sync_service.fetch_favorite_tracks",
+        return_value=[_spotify_track("sp1", "Golden Hour", ("North Harbor",))],
+    )
+    mocker.patch(
+        "spotify_to_tidal.services.ytmusic_destination_sync_service.search_ytmusic_songs",
+        return_value=[
+            _yt_candidate("youtube-legacy", "Golden Hour", ("North Harbor",), 200)
+        ],
+    )
+    yt = _manual_yt(mocker)
+    _patch_providers(mocker)
+    mocker.patch(
+        "spotify_to_tidal.services.ytmusic_destination_sync_service.find_or_create_playlist_by_name",
+        return_value="yt-pl-new",
+    )
+    collector = ShadowComparisonCollector()
+    runner = ShadowMatchRunner(
+        TrackMatchingEngine({"ytmusic": BrokenYtMusicCatalog()}), collector
+    )
+
+    stats = asyncio.run(
+        sync_to_ytmusic(
+            "spotify",
+            mocker.Mock(),
+            yt,
+            "Liked Songs",
+            "Destino",
+            shadow_runner=runner,
+        )
+    )
+
+    assert stats == {"total": 1, "matched": 1, "not_found": 0}
+    assert collector.snapshot().comparisons[0].v2_status == "error"
+    yt.add_playlist_items.assert_called_once_with("yt-pl-new", ["youtube-legacy"])

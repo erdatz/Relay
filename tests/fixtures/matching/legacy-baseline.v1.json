@@ -1,0 +1,2657 @@
+{
+  "report_schema_version": 1,
+  "corpus_schema_version": 1,
+  "corpus_sha256": "a92157d77a214cf538c6d3acf6d717305a72c4805fcf8abc6b18bbe0d569ae96",
+  "methodology": {
+    "classification": "positive/negative cases only; ambiguous labels are excluded from precision and recall",
+    "selection": "current scorer threshold and stable first-on-tie behavior",
+    "latency": "perf_counter_ns around local scoring, selection, and query derivation; excludes provider I/O"
+  },
+  "routes": {
+    "spotify_to_tidal": {
+      "source_provider": "spotify",
+      "target_provider": "tidal",
+      "legacy_scorer": "spotify_tidal",
+      "metrics": {
+        "precision": 0.75,
+        "recall": 0.857143,
+        "not_found_percentage": 55.0,
+        "true_positive": 6,
+        "false_positive": 2,
+        "false_negative": 1,
+        "true_negative": 9,
+        "ambiguous_excluded": 2,
+        "requests_per_track": {
+          "value": null,
+          "status": "not_observable",
+          "reason": "pure scorer baseline does not execute provider searches"
+        }
+      },
+      "latency": {
+        "status": "measured",
+        "scope": "pure local decision and query derivation; excludes provider I/O",
+        "iterations": 200,
+        "sample_count": 4000,
+        "median_microseconds": 65.8,
+        "p95_microseconds": 698.6
+      },
+      "decisions": [
+        {
+          "case_id": "exact_metadata",
+          "label": "positive",
+          "expected_candidate_ids": [
+            "exact"
+          ],
+          "queries": [],
+          "selected_candidate_id": "exact",
+          "score": 1.0,
+          "candidates": [
+            {
+              "candidate_id": "exact",
+              "score": 1.0,
+              "accepted": true,
+              "signals": {
+                "name_score": 1.0,
+                "artist_score": 1.0,
+                "duration_score": 1.0,
+                "strict_name": true,
+                "strict_artist": true,
+                "strict_duration": true,
+                "isrc_ok": true
+              }
+            },
+            {
+              "candidate_id": "distractor",
+              "score": 0.9,
+              "accepted": false,
+              "signals": {
+                "name_score": 1.0,
+                "artist_score": 0.8333333333333334,
+                "duration_score": 0.0,
+                "strict_name": true,
+                "strict_artist": true,
+                "strict_duration": false,
+                "isrc_ok": false
+              }
+            }
+          ]
+        },
+        {
+          "case_id": "accent_equivalence",
+          "label": "positive",
+          "expected_candidate_ids": [
+            "accentless"
+          ],
+          "queries": [],
+          "selected_candidate_id": "accentless",
+          "score": 1.0,
+          "candidates": [
+            {
+              "candidate_id": "accentless",
+              "score": 1.0,
+              "accepted": true,
+              "signals": {
+                "name_score": 1.0,
+                "artist_score": 1.0,
+                "duration_score": 0.9,
+                "strict_name": true,
+                "strict_artist": true,
+                "strict_duration": true,
+                "isrc_ok": false
+              }
+            }
+          ]
+        },
+        {
+          "case_id": "unicode_cjk_exact",
+          "label": "positive",
+          "expected_candidate_ids": [
+            "cjk"
+          ],
+          "queries": [],
+          "selected_candidate_id": null,
+          "score": 0.9105,
+          "candidates": [
+            {
+              "candidate_id": "cjk",
+              "score": 0.9105,
+              "accepted": false,
+              "signals": {
+                "name_score": 0.69,
+                "artist_score": 1.0,
+                "duration_score": 1.0,
+                "strict_name": false,
+                "strict_artist": false,
+                "strict_duration": true,
+                "isrc_ok": false
+              }
+            }
+          ]
+        },
+        {
+          "case_id": "featured_artist_equivalence",
+          "label": "positive",
+          "expected_candidate_ids": [
+            "featured"
+          ],
+          "queries": [],
+          "selected_candidate_id": "featured",
+          "score": 1.0,
+          "candidates": [
+            {
+              "candidate_id": "featured",
+              "score": 1.0,
+              "accepted": true,
+              "signals": {
+                "name_score": 1.0,
+                "artist_score": 0.6875,
+                "duration_score": 1.0,
+                "strict_name": true,
+                "strict_artist": true,
+                "strict_duration": true,
+                "isrc_ok": false
+              }
+            }
+          ]
+        },
+        {
+          "case_id": "same_remaster",
+          "label": "positive",
+          "expected_candidate_ids": [
+            "remaster"
+          ],
+          "queries": [],
+          "selected_candidate_id": "remaster",
+          "score": 1.0,
+          "candidates": [
+            {
+              "candidate_id": "remaster",
+              "score": 1.0,
+              "accepted": true,
+              "signals": {
+                "name_score": 0.6818181818181818,
+                "artist_score": 1.0,
+                "duration_score": 1.0,
+                "strict_name": true,
+                "strict_artist": true,
+                "strict_duration": true,
+                "isrc_ok": false
+              }
+            }
+          ]
+        },
+        {
+          "case_id": "same_live_version",
+          "label": "positive",
+          "expected_candidate_ids": [
+            "live"
+          ],
+          "queries": [],
+          "selected_candidate_id": "live",
+          "score": 1.0,
+          "candidates": [
+            {
+              "candidate_id": "live",
+              "score": 1.0,
+              "accepted": true,
+              "signals": {
+                "name_score": 0.8148148148148148,
+                "artist_score": 1.0,
+                "duration_score": 0.9,
+                "strict_name": true,
+                "strict_artist": true,
+                "strict_duration": true,
+                "isrc_ok": false
+              }
+            }
+          ]
+        },
+        {
+          "case_id": "live_version_conflict",
+          "label": "negative",
+          "expected_candidate_ids": [],
+          "queries": [],
+          "selected_candidate_id": null,
+          "score": 1.0,
+          "candidates": [
+            {
+              "candidate_id": "wrong-live",
+              "score": 1.0,
+              "accepted": false,
+              "signals": {
+                "name_score": 0.69,
+                "artist_score": 1.0,
+                "duration_score": 1.0,
+                "strict_name": false,
+                "strict_artist": true,
+                "strict_duration": true,
+                "isrc_ok": false
+              }
+            }
+          ]
+        },
+        {
+          "case_id": "remix_version_conflict",
+          "label": "negative",
+          "expected_candidate_ids": [],
+          "queries": [],
+          "selected_candidate_id": null,
+          "score": 1.0,
+          "candidates": [
+            {
+              "candidate_id": "wrong-remix",
+              "score": 1.0,
+              "accepted": false,
+              "signals": {
+                "name_score": 0.6666666666666666,
+                "artist_score": 1.0,
+                "duration_score": 1.0,
+                "strict_name": false,
+                "strict_artist": true,
+                "strict_duration": true,
+                "isrc_ok": false
+              }
+            }
+          ]
+        },
+        {
+          "case_id": "acoustic_version_conflict",
+          "label": "negative",
+          "expected_candidate_ids": [],
+          "queries": [],
+          "selected_candidate_id": null,
+          "score": 1.0,
+          "candidates": [
+            {
+              "candidate_id": "wrong-acoustic",
+              "score": 1.0,
+              "accepted": false,
+              "signals": {
+                "name_score": 0.6896551724137931,
+                "artist_score": 1.0,
+                "duration_score": 1.0,
+                "strict_name": false,
+                "strict_artist": true,
+                "strict_duration": true,
+                "isrc_ok": false
+              }
+            }
+          ]
+        },
+        {
+          "case_id": "instrumental_version_conflict",
+          "label": "negative",
+          "expected_candidate_ids": [],
+          "queries": [],
+          "selected_candidate_id": null,
+          "score": 0.991892,
+          "candidates": [
+            {
+              "candidate_id": "wrong-instrumental",
+              "score": 0.991892,
+              "accepted": false,
+              "signals": {
+                "name_score": 0.6486486486486487,
+                "artist_score": 1.0,
+                "duration_score": 1.0,
+                "strict_name": false,
+                "strict_artist": true,
+                "strict_duration": true,
+                "isrc_ok": false
+              }
+            }
+          ]
+        },
+        {
+          "case_id": "cover_wrong_artist",
+          "label": "negative",
+          "expected_candidate_ids": [],
+          "queries": [],
+          "selected_candidate_id": null,
+          "score": 0.850588,
+          "candidates": [
+            {
+              "candidate_id": "cover",
+              "score": 0.850588,
+              "accepted": false,
+              "signals": {
+                "name_score": 0.8235294117647058,
+                "artist_score": 0.26666666666666666,
+                "duration_score": 1.0,
+                "strict_name": true,
+                "strict_artist": false,
+                "strict_duration": true,
+                "isrc_ok": false
+              }
+            }
+          ]
+        },
+        {
+          "case_id": "common_title_wrong_artist",
+          "label": "negative",
+          "expected_candidate_ids": [],
+          "queries": [],
+          "selected_candidate_id": null,
+          "score": 0.928261,
+          "candidates": [
+            {
+              "candidate_id": "other-stay",
+              "score": 0.928261,
+              "accepted": false,
+              "signals": {
+                "name_score": 1.0,
+                "artist_score": 0.2608695652173913,
+                "duration_score": 1.0,
+                "strict_name": true,
+                "strict_artist": false,
+                "strict_duration": true,
+                "isrc_ok": false
+              }
+            }
+          ]
+        },
+        {
+          "case_id": "missing_metadata_two_plausible",
+          "label": "ambiguous",
+          "expected_candidate_ids": [
+            "home-a",
+            "home-b"
+          ],
+          "queries": [],
+          "selected_candidate_id": null,
+          "score": 0.55,
+          "candidates": [
+            {
+              "candidate_id": "home-a",
+              "score": 0.55,
+              "accepted": false,
+              "signals": {
+                "name_score": 1.0,
+                "artist_score": 0.0,
+                "duration_score": 0.0,
+                "strict_name": true,
+                "strict_artist": false,
+                "strict_duration": false,
+                "isrc_ok": false
+              }
+            },
+            {
+              "candidate_id": "home-b",
+              "score": 0.55,
+              "accepted": false,
+              "signals": {
+                "name_score": 1.0,
+                "artist_score": 0.0,
+                "duration_score": 0.0,
+                "strict_name": true,
+                "strict_artist": false,
+                "strict_duration": false,
+                "isrc_ok": false
+              }
+            }
+          ]
+        },
+        {
+          "case_id": "duration_mismatch",
+          "label": "negative",
+          "expected_candidate_ids": [],
+          "queries": [],
+          "selected_candidate_id": null,
+          "score": 0.95,
+          "candidates": [
+            {
+              "candidate_id": "extended",
+              "score": 0.95,
+              "accepted": false,
+              "signals": {
+                "name_score": 1.0,
+                "artist_score": 1.0,
+                "duration_score": 0.0,
+                "strict_name": true,
+                "strict_artist": true,
+                "strict_duration": false,
+                "isrc_ok": false
+              }
+            }
+          ]
+        },
+        {
+          "case_id": "substring_in_shine",
+          "label": "negative",
+          "expected_candidate_ids": [],
+          "queries": [],
+          "selected_candidate_id": "shine",
+          "score": 1.0,
+          "candidates": [
+            {
+              "candidate_id": "shine",
+              "score": 1.0,
+              "accepted": true,
+              "signals": {
+                "name_score": 0.5714285714285714,
+                "artist_score": 1.0,
+                "duration_score": 1.0,
+                "strict_name": true,
+                "strict_artist": true,
+                "strict_duration": true,
+                "isrc_ok": false
+              }
+            }
+          ]
+        },
+        {
+          "case_id": "artist_stopword_beatles_ventures",
+          "label": "negative",
+          "expected_candidate_ids": [],
+          "queries": [],
+          "selected_candidate_id": null,
+          "score": 1.0,
+          "candidates": [
+            {
+              "candidate_id": "ventures",
+              "score": 1.0,
+              "accepted": false,
+              "signals": {
+                "name_score": 1.0,
+                "artist_score": 0.6956521739130435,
+                "duration_score": 1.0,
+                "strict_name": true,
+                "strict_artist": false,
+                "strict_duration": true,
+                "isrc_ok": false
+              }
+            }
+          ]
+        },
+        {
+          "case_id": "conflicting_isrc",
+          "label": "negative",
+          "expected_candidate_ids": [],
+          "queries": [],
+          "selected_candidate_id": "conflict",
+          "score": 1.0,
+          "candidates": [
+            {
+              "candidate_id": "conflict",
+              "score": 1.0,
+              "accepted": true,
+              "signals": {
+                "name_score": 1.0,
+                "artist_score": 1.0,
+                "duration_score": 1.0,
+                "strict_name": true,
+                "strict_artist": true,
+                "strict_duration": true,
+                "isrc_ok": false
+              }
+            }
+          ]
+        },
+        {
+          "case_id": "equal_score_tie",
+          "label": "ambiguous",
+          "expected_candidate_ids": [
+            "tie-first",
+            "tie-second"
+          ],
+          "queries": [],
+          "selected_candidate_id": "tie-first",
+          "score": 1.0,
+          "candidates": [
+            {
+              "candidate_id": "tie-first",
+              "score": 1.0,
+              "accepted": true,
+              "signals": {
+                "name_score": 1.0,
+                "artist_score": 1.0,
+                "duration_score": 1.0,
+                "strict_name": true,
+                "strict_artist": true,
+                "strict_duration": true,
+                "isrc_ok": false
+              }
+            },
+            {
+              "candidate_id": "tie-second",
+              "score": 1.0,
+              "accepted": true,
+              "signals": {
+                "name_score": 1.0,
+                "artist_score": 1.0,
+                "duration_score": 1.0,
+                "strict_name": true,
+                "strict_artist": true,
+                "strict_duration": true,
+                "isrc_ok": false
+              }
+            }
+          ]
+        },
+        {
+          "case_id": "alive_vs_live",
+          "label": "negative",
+          "expected_candidate_ids": [],
+          "queries": [],
+          "selected_candidate_id": null,
+          "score": 1.0,
+          "candidates": [
+            {
+              "candidate_id": "alive-live",
+              "score": 1.0,
+              "accepted": false,
+              "signals": {
+                "name_score": 0.6666666666666666,
+                "artist_score": 1.0,
+                "duration_score": 1.0,
+                "strict_name": false,
+                "strict_artist": true,
+                "strict_duration": true,
+                "isrc_ok": false
+              }
+            }
+          ]
+        },
+        {
+          "case_id": "short_artist_a_africa",
+          "label": "positive",
+          "expected_candidate_ids": [
+            "africa"
+          ],
+          "queries": [],
+          "selected_candidate_id": "africa",
+          "score": 1.0,
+          "candidates": [
+            {
+              "candidate_id": "africa",
+              "score": 1.0,
+              "accepted": true,
+              "signals": {
+                "name_score": 1.0,
+                "artist_score": 1.0,
+                "duration_score": 1.0,
+                "strict_name": true,
+                "strict_artist": true,
+                "strict_duration": true,
+                "isrc_ok": false
+              }
+            }
+          ]
+        }
+      ]
+    },
+    "ytmusic_to_tidal": {
+      "source_provider": "ytmusic",
+      "target_provider": "tidal",
+      "legacy_scorer": "ytmusic_tidal",
+      "metrics": {
+        "precision": 0.428571,
+        "recall": 0.857143,
+        "not_found_percentage": 15.789474,
+        "true_positive": 6,
+        "false_positive": 8,
+        "false_negative": 1,
+        "true_negative": 2,
+        "ambiguous_excluded": 2,
+        "requests_per_track": {
+          "value": null,
+          "status": "not_observable",
+          "reason": "pure scorer baseline does not execute provider searches"
+        }
+      },
+      "latency": {
+        "status": "measured",
+        "scope": "pure local decision and query derivation; excludes provider I/O",
+        "iterations": 200,
+        "sample_count": 3800,
+        "median_microseconds": 79.1,
+        "p95_microseconds": 181.2
+      },
+      "decisions": [
+        {
+          "case_id": "exact_metadata",
+          "label": "positive",
+          "expected_candidate_ids": [
+            "exact"
+          ],
+          "queries": [
+            "Golden Hour North Harbor",
+            "North Harbor - Golden Hour"
+          ],
+          "selected_candidate_id": "exact",
+          "score": 28.0,
+          "candidates": [
+            {
+              "candidate_id": "exact",
+              "score": 28.0,
+              "accepted": true
+            },
+            {
+              "candidate_id": "distractor",
+              "score": 19.0,
+              "accepted": true
+            }
+          ]
+        },
+        {
+          "case_id": "accent_equivalence",
+          "label": "positive",
+          "expected_candidate_ids": [
+            "accentless"
+          ],
+          "queries": [
+            "Canción del Corazón María Sol",
+            "María Sol - Canción del Corazón"
+          ],
+          "selected_candidate_id": "accentless",
+          "score": 23.0,
+          "candidates": [
+            {
+              "candidate_id": "accentless",
+              "score": 23.0,
+              "accepted": true
+            }
+          ]
+        },
+        {
+          "case_id": "unicode_cjk_exact",
+          "label": "positive",
+          "expected_candidate_ids": [
+            "cjk"
+          ],
+          "queries": [
+            "夜に駆ける 星野",
+            "星野 - 夜に駆ける"
+          ],
+          "selected_candidate_id": "cjk",
+          "score": 21.0,
+          "candidates": [
+            {
+              "candidate_id": "cjk",
+              "score": 21.0,
+              "accepted": true
+            }
+          ]
+        },
+        {
+          "case_id": "featured_artist_equivalence",
+          "label": "positive",
+          "expected_candidate_ids": [
+            "featured"
+          ],
+          "queries": [
+            "Midnight Signal Atlas Bloom",
+            "Midnight Signal (feat. Nora Vale) Atlas Bloom",
+            "Atlas Bloom - Midnight Signal",
+            "Atlas Bloom - Midnight Signal (feat. Nora Vale)"
+          ],
+          "selected_candidate_id": "featured",
+          "score": 40.0,
+          "candidates": [
+            {
+              "candidate_id": "featured",
+              "score": 40.0,
+              "accepted": true
+            }
+          ]
+        },
+        {
+          "case_id": "same_remaster",
+          "label": "positive",
+          "expected_candidate_ids": [
+            "remaster"
+          ],
+          "queries": [
+            "Northern Lights (2011 Remaster) Paper Satellites",
+            "Paper Satellites - Northern Lights (2011 Remaster)"
+          ],
+          "selected_candidate_id": "remaster",
+          "score": 20.0,
+          "candidates": [
+            {
+              "candidate_id": "remaster",
+              "score": 20.0,
+              "accepted": true
+            }
+          ]
+        },
+        {
+          "case_id": "same_live_version",
+          "label": "positive",
+          "expected_candidate_ids": [
+            "live"
+          ],
+          "queries": [
+            "Signal Fire (Live) Mica Stone",
+            "Mica Stone - Signal Fire (Live)"
+          ],
+          "selected_candidate_id": "live",
+          "score": 21.0,
+          "candidates": [
+            {
+              "candidate_id": "live",
+              "score": 21.0,
+              "accepted": true
+            }
+          ]
+        },
+        {
+          "case_id": "live_version_conflict",
+          "label": "negative",
+          "expected_candidate_ids": [],
+          "queries": [
+            "Signal Fire Mica Stone",
+            "Mica Stone - Signal Fire"
+          ],
+          "selected_candidate_id": "wrong-live",
+          "score": 20.0,
+          "candidates": [
+            {
+              "candidate_id": "wrong-live",
+              "score": 20.0,
+              "accepted": true
+            }
+          ]
+        },
+        {
+          "case_id": "remix_version_conflict",
+          "label": "negative",
+          "expected_candidate_ids": [],
+          "queries": [
+            "Blue Static June Arcade",
+            "June Arcade - Blue Static"
+          ],
+          "selected_candidate_id": "wrong-remix",
+          "score": 18.0,
+          "candidates": [
+            {
+              "candidate_id": "wrong-remix",
+              "score": 18.0,
+              "accepted": true
+            }
+          ]
+        },
+        {
+          "case_id": "acoustic_version_conflict",
+          "label": "negative",
+          "expected_candidate_ids": [],
+          "queries": [
+            "Open Roads Lantern Coast",
+            "Lantern Coast - Open Roads"
+          ],
+          "selected_candidate_id": "wrong-acoustic",
+          "score": 20.0,
+          "candidates": [
+            {
+              "candidate_id": "wrong-acoustic",
+              "score": 20.0,
+              "accepted": true
+            }
+          ]
+        },
+        {
+          "case_id": "instrumental_version_conflict",
+          "label": "negative",
+          "expected_candidate_ids": [],
+          "queries": [
+            "Glass Rivers Hollow Maps",
+            "Hollow Maps - Glass Rivers"
+          ],
+          "selected_candidate_id": "wrong-instrumental",
+          "score": 20.0,
+          "candidates": [
+            {
+              "candidate_id": "wrong-instrumental",
+              "score": 20.0,
+              "accepted": true
+            }
+          ]
+        },
+        {
+          "case_id": "cover_wrong_artist",
+          "label": "negative",
+          "expected_candidate_ids": [],
+          "queries": [
+            "Starlit Avenue Velvet Transit",
+            "Velvet Transit - Starlit Avenue"
+          ],
+          "selected_candidate_id": null,
+          "score": -5.0,
+          "candidates": [
+            {
+              "candidate_id": "cover",
+              "score": -5.0,
+              "accepted": false
+            }
+          ]
+        },
+        {
+          "case_id": "common_title_wrong_artist",
+          "label": "negative",
+          "expected_candidate_ids": [],
+          "queries": [
+            "Stay Iris Avenue",
+            "Iris Avenue - Stay"
+          ],
+          "selected_candidate_id": null,
+          "score": 2.0,
+          "candidates": [
+            {
+              "candidate_id": "other-stay",
+              "score": 2.0,
+              "accepted": false
+            }
+          ]
+        },
+        {
+          "case_id": "missing_metadata_two_plausible",
+          "label": "ambiguous",
+          "expected_candidate_ids": [
+            "home-a",
+            "home-b"
+          ],
+          "queries": [
+            "Home",
+            "- Home"
+          ],
+          "selected_candidate_id": "home-a",
+          "score": 11.0,
+          "candidates": [
+            {
+              "candidate_id": "home-a",
+              "score": 11.0,
+              "accepted": true
+            },
+            {
+              "candidate_id": "home-b",
+              "score": 11.0,
+              "accepted": true
+            }
+          ]
+        },
+        {
+          "case_id": "duration_mismatch",
+          "label": "negative",
+          "expected_candidate_ids": [],
+          "queries": [
+            "Long Way Down Echo Meridian",
+            "Echo Meridian - Long Way Down"
+          ],
+          "selected_candidate_id": "extended",
+          "score": 17.0,
+          "candidates": [
+            {
+              "candidate_id": "extended",
+              "score": 17.0,
+              "accepted": true
+            }
+          ]
+        },
+        {
+          "case_id": "substring_in_shine",
+          "label": "negative",
+          "expected_candidate_ids": [],
+          "queries": [
+            "In Artist",
+            "Artist - In"
+          ],
+          "selected_candidate_id": "shine",
+          "score": 13.0,
+          "candidates": [
+            {
+              "candidate_id": "shine",
+              "score": 13.0,
+              "accepted": true
+            }
+          ]
+        },
+        {
+          "case_id": "artist_stopword_beatles_ventures",
+          "label": "negative",
+          "expected_candidate_ids": [],
+          "queries": [
+            "Home The Beatles",
+            "The Beatles - Home"
+          ],
+          "selected_candidate_id": "ventures",
+          "score": 21.0,
+          "candidates": [
+            {
+              "candidate_id": "ventures",
+              "score": 21.0,
+              "accepted": true
+            }
+          ]
+        },
+        {
+          "case_id": "equal_score_tie",
+          "label": "ambiguous",
+          "expected_candidate_ids": [
+            "tie-first",
+            "tie-second"
+          ],
+          "queries": [
+            "Parallel Quiet Frames",
+            "Quiet Frames - Parallel"
+          ],
+          "selected_candidate_id": "tie-first",
+          "score": 25.0,
+          "candidates": [
+            {
+              "candidate_id": "tie-first",
+              "score": 25.0,
+              "accepted": true
+            },
+            {
+              "candidate_id": "tie-second",
+              "score": 25.0,
+              "accepted": true
+            }
+          ]
+        },
+        {
+          "case_id": "alive_vs_live",
+          "label": "negative",
+          "expected_candidate_ids": [],
+          "queries": [
+            "Alive Solar Echo",
+            "Solar Echo - Alive"
+          ],
+          "selected_candidate_id": "alive-live",
+          "score": 28.0,
+          "candidates": [
+            {
+              "candidate_id": "alive-live",
+              "score": 28.0,
+              "accepted": true
+            }
+          ]
+        },
+        {
+          "case_id": "short_artist_a_africa",
+          "label": "positive",
+          "expected_candidate_ids": [
+            "africa"
+          ],
+          "queries": [
+            "frica A",
+            "Africa A",
+            "A - frica",
+            "A - Africa"
+          ],
+          "selected_candidate_id": null,
+          "score": 2.0,
+          "candidates": [
+            {
+              "candidate_id": "africa",
+              "score": 2.0,
+              "accepted": false
+            }
+          ]
+        }
+      ]
+    },
+    "tidal_to_spotify": {
+      "source_provider": "tidal",
+      "target_provider": "spotify",
+      "legacy_scorer": "generic",
+      "metrics": {
+        "precision": 0.4,
+        "recall": 0.857143,
+        "not_found_percentage": 15.0,
+        "true_positive": 6,
+        "false_positive": 9,
+        "false_negative": 1,
+        "true_negative": 2,
+        "ambiguous_excluded": 2,
+        "requests_per_track": {
+          "value": null,
+          "status": "not_observable",
+          "reason": "pure scorer baseline does not execute provider searches"
+        }
+      },
+      "latency": {
+        "status": "measured",
+        "scope": "pure local decision and query derivation; excludes provider I/O",
+        "iterations": 200,
+        "sample_count": 4000,
+        "median_microseconds": 123.55,
+        "p95_microseconds": 220.8
+      },
+      "decisions": [
+        {
+          "case_id": "exact_metadata",
+          "label": "positive",
+          "expected_candidate_ids": [
+            "exact"
+          ],
+          "queries": [
+            "Golden Hour North Harbor",
+            "North Harbor - Golden Hour"
+          ],
+          "selected_candidate_id": "exact",
+          "score": "Infinity",
+          "candidates": [
+            {
+              "candidate_id": "exact",
+              "score": "Infinity",
+              "accepted": true
+            },
+            {
+              "candidate_id": "distractor",
+              "score": 19.0,
+              "accepted": true
+            }
+          ]
+        },
+        {
+          "case_id": "accent_equivalence",
+          "label": "positive",
+          "expected_candidate_ids": [
+            "accentless"
+          ],
+          "queries": [
+            "Canción del Corazón María Sol",
+            "María Sol - Canción del Corazón"
+          ],
+          "selected_candidate_id": "accentless",
+          "score": 23.0,
+          "candidates": [
+            {
+              "candidate_id": "accentless",
+              "score": 23.0,
+              "accepted": true
+            }
+          ]
+        },
+        {
+          "case_id": "unicode_cjk_exact",
+          "label": "positive",
+          "expected_candidate_ids": [
+            "cjk"
+          ],
+          "queries": [
+            "夜に駆ける 星野",
+            "星野 - 夜に駆ける"
+          ],
+          "selected_candidate_id": "cjk",
+          "score": 21.0,
+          "candidates": [
+            {
+              "candidate_id": "cjk",
+              "score": 21.0,
+              "accepted": true
+            }
+          ]
+        },
+        {
+          "case_id": "featured_artist_equivalence",
+          "label": "positive",
+          "expected_candidate_ids": [
+            "featured"
+          ],
+          "queries": [
+            "Midnight Signal Atlas Bloom",
+            "Midnight Signal (feat. Nora Vale) Atlas Bloom",
+            "Atlas Bloom - Midnight Signal",
+            "Atlas Bloom - Midnight Signal (feat. Nora Vale)"
+          ],
+          "selected_candidate_id": "featured",
+          "score": 40.0,
+          "candidates": [
+            {
+              "candidate_id": "featured",
+              "score": 40.0,
+              "accepted": true
+            }
+          ]
+        },
+        {
+          "case_id": "same_remaster",
+          "label": "positive",
+          "expected_candidate_ids": [
+            "remaster"
+          ],
+          "queries": [
+            "Northern Lights Paper Satellites",
+            "Paper Satellites - Northern Lights"
+          ],
+          "selected_candidate_id": "remaster",
+          "score": 20.0,
+          "candidates": [
+            {
+              "candidate_id": "remaster",
+              "score": 20.0,
+              "accepted": true
+            }
+          ]
+        },
+        {
+          "case_id": "same_live_version",
+          "label": "positive",
+          "expected_candidate_ids": [
+            "live"
+          ],
+          "queries": [
+            "Signal Fire Mica Stone",
+            "Mica Stone - Signal Fire"
+          ],
+          "selected_candidate_id": "live",
+          "score": 12.0,
+          "candidates": [
+            {
+              "candidate_id": "live",
+              "score": 12.0,
+              "accepted": true
+            }
+          ]
+        },
+        {
+          "case_id": "live_version_conflict",
+          "label": "negative",
+          "expected_candidate_ids": [],
+          "queries": [
+            "Signal Fire Mica Stone",
+            "Mica Stone - Signal Fire"
+          ],
+          "selected_candidate_id": "wrong-live",
+          "score": 12.0,
+          "candidates": [
+            {
+              "candidate_id": "wrong-live",
+              "score": 12.0,
+              "accepted": true
+            }
+          ]
+        },
+        {
+          "case_id": "remix_version_conflict",
+          "label": "negative",
+          "expected_candidate_ids": [],
+          "queries": [
+            "Blue Static June Arcade",
+            "June Arcade - Blue Static"
+          ],
+          "selected_candidate_id": "wrong-remix",
+          "score": 18.0,
+          "candidates": [
+            {
+              "candidate_id": "wrong-remix",
+              "score": 18.0,
+              "accepted": true
+            }
+          ]
+        },
+        {
+          "case_id": "acoustic_version_conflict",
+          "label": "negative",
+          "expected_candidate_ids": [],
+          "queries": [
+            "Open Roads Lantern Coast",
+            "Lantern Coast - Open Roads"
+          ],
+          "selected_candidate_id": "wrong-acoustic",
+          "score": 20.0,
+          "candidates": [
+            {
+              "candidate_id": "wrong-acoustic",
+              "score": 20.0,
+              "accepted": true
+            }
+          ]
+        },
+        {
+          "case_id": "instrumental_version_conflict",
+          "label": "negative",
+          "expected_candidate_ids": [],
+          "queries": [
+            "Glass Rivers Hollow Maps",
+            "Hollow Maps - Glass Rivers"
+          ],
+          "selected_candidate_id": "wrong-instrumental",
+          "score": 10.0,
+          "candidates": [
+            {
+              "candidate_id": "wrong-instrumental",
+              "score": 10.0,
+              "accepted": true
+            }
+          ]
+        },
+        {
+          "case_id": "cover_wrong_artist",
+          "label": "negative",
+          "expected_candidate_ids": [],
+          "queries": [
+            "Starlit Avenue Velvet Transit",
+            "Velvet Transit - Starlit Avenue"
+          ],
+          "selected_candidate_id": null,
+          "score": null,
+          "candidates": [
+            {
+              "candidate_id": "cover",
+              "score": -5.0,
+              "accepted": false
+            }
+          ]
+        },
+        {
+          "case_id": "common_title_wrong_artist",
+          "label": "negative",
+          "expected_candidate_ids": [],
+          "queries": [
+            "Stay Iris Avenue",
+            "Iris Avenue - Stay"
+          ],
+          "selected_candidate_id": null,
+          "score": null,
+          "candidates": [
+            {
+              "candidate_id": "other-stay",
+              "score": 2.0,
+              "accepted": false
+            }
+          ]
+        },
+        {
+          "case_id": "missing_metadata_two_plausible",
+          "label": "ambiguous",
+          "expected_candidate_ids": [
+            "home-a",
+            "home-b"
+          ],
+          "queries": [
+            "Home",
+            "- Home"
+          ],
+          "selected_candidate_id": "home-a",
+          "score": 11.0,
+          "candidates": [
+            {
+              "candidate_id": "home-a",
+              "score": 11.0,
+              "accepted": true
+            },
+            {
+              "candidate_id": "home-b",
+              "score": 11.0,
+              "accepted": true
+            }
+          ]
+        },
+        {
+          "case_id": "duration_mismatch",
+          "label": "negative",
+          "expected_candidate_ids": [],
+          "queries": [
+            "Long Way Down Echo Meridian",
+            "Echo Meridian - Long Way Down"
+          ],
+          "selected_candidate_id": "extended",
+          "score": 17.0,
+          "candidates": [
+            {
+              "candidate_id": "extended",
+              "score": 17.0,
+              "accepted": true
+            }
+          ]
+        },
+        {
+          "case_id": "substring_in_shine",
+          "label": "negative",
+          "expected_candidate_ids": [],
+          "queries": [
+            "In Artist",
+            "Artist - In"
+          ],
+          "selected_candidate_id": "shine",
+          "score": 13.0,
+          "candidates": [
+            {
+              "candidate_id": "shine",
+              "score": 13.0,
+              "accepted": true
+            }
+          ]
+        },
+        {
+          "case_id": "artist_stopword_beatles_ventures",
+          "label": "negative",
+          "expected_candidate_ids": [],
+          "queries": [
+            "Home The Beatles",
+            "The Beatles - Home"
+          ],
+          "selected_candidate_id": "ventures",
+          "score": 21.0,
+          "candidates": [
+            {
+              "candidate_id": "ventures",
+              "score": 21.0,
+              "accepted": true
+            }
+          ]
+        },
+        {
+          "case_id": "conflicting_isrc",
+          "label": "negative",
+          "expected_candidate_ids": [],
+          "queries": [
+            "Mirror Lake Static Gardens",
+            "Static Gardens - Mirror Lake"
+          ],
+          "selected_candidate_id": "conflict",
+          "score": 28.0,
+          "candidates": [
+            {
+              "candidate_id": "conflict",
+              "score": 28.0,
+              "accepted": true
+            }
+          ]
+        },
+        {
+          "case_id": "equal_score_tie",
+          "label": "ambiguous",
+          "expected_candidate_ids": [
+            "tie-first",
+            "tie-second"
+          ],
+          "queries": [
+            "Parallel Quiet Frames",
+            "Quiet Frames - Parallel"
+          ],
+          "selected_candidate_id": "tie-first",
+          "score": 25.0,
+          "candidates": [
+            {
+              "candidate_id": "tie-first",
+              "score": 25.0,
+              "accepted": true
+            },
+            {
+              "candidate_id": "tie-second",
+              "score": 25.0,
+              "accepted": true
+            }
+          ]
+        },
+        {
+          "case_id": "alive_vs_live",
+          "label": "negative",
+          "expected_candidate_ids": [],
+          "queries": [
+            "Alive Solar Echo",
+            "Solar Echo - Alive"
+          ],
+          "selected_candidate_id": "alive-live",
+          "score": 20.0,
+          "candidates": [
+            {
+              "candidate_id": "alive-live",
+              "score": 20.0,
+              "accepted": true
+            }
+          ]
+        },
+        {
+          "case_id": "short_artist_a_africa",
+          "label": "positive",
+          "expected_candidate_ids": [
+            "africa"
+          ],
+          "queries": [
+            "frica A",
+            "Africa A",
+            "A - frica",
+            "A - Africa"
+          ],
+          "selected_candidate_id": null,
+          "score": null,
+          "candidates": [
+            {
+              "candidate_id": "africa",
+              "score": 2.0,
+              "accepted": false
+            }
+          ]
+        }
+      ]
+    },
+    "ytmusic_to_spotify": {
+      "source_provider": "ytmusic",
+      "target_provider": "spotify",
+      "legacy_scorer": "generic",
+      "metrics": {
+        "precision": 0.428571,
+        "recall": 0.857143,
+        "not_found_percentage": 15.789474,
+        "true_positive": 6,
+        "false_positive": 8,
+        "false_negative": 1,
+        "true_negative": 2,
+        "ambiguous_excluded": 2,
+        "requests_per_track": {
+          "value": null,
+          "status": "not_observable",
+          "reason": "pure scorer baseline does not execute provider searches"
+        }
+      },
+      "latency": {
+        "status": "measured",
+        "scope": "pure local decision and query derivation; excludes provider I/O",
+        "iterations": 200,
+        "sample_count": 3800,
+        "median_microseconds": 112.8,
+        "p95_microseconds": 222.8
+      },
+      "decisions": [
+        {
+          "case_id": "exact_metadata",
+          "label": "positive",
+          "expected_candidate_ids": [
+            "exact"
+          ],
+          "queries": [
+            "Golden Hour North Harbor",
+            "North Harbor - Golden Hour"
+          ],
+          "selected_candidate_id": "exact",
+          "score": 28.0,
+          "candidates": [
+            {
+              "candidate_id": "exact",
+              "score": 28.0,
+              "accepted": true
+            },
+            {
+              "candidate_id": "distractor",
+              "score": 19.0,
+              "accepted": true
+            }
+          ]
+        },
+        {
+          "case_id": "accent_equivalence",
+          "label": "positive",
+          "expected_candidate_ids": [
+            "accentless"
+          ],
+          "queries": [
+            "Canción del Corazón María Sol",
+            "María Sol - Canción del Corazón"
+          ],
+          "selected_candidate_id": "accentless",
+          "score": 23.0,
+          "candidates": [
+            {
+              "candidate_id": "accentless",
+              "score": 23.0,
+              "accepted": true
+            }
+          ]
+        },
+        {
+          "case_id": "unicode_cjk_exact",
+          "label": "positive",
+          "expected_candidate_ids": [
+            "cjk"
+          ],
+          "queries": [
+            "夜に駆ける 星野",
+            "星野 - 夜に駆ける"
+          ],
+          "selected_candidate_id": "cjk",
+          "score": 21.0,
+          "candidates": [
+            {
+              "candidate_id": "cjk",
+              "score": 21.0,
+              "accepted": true
+            }
+          ]
+        },
+        {
+          "case_id": "featured_artist_equivalence",
+          "label": "positive",
+          "expected_candidate_ids": [
+            "featured"
+          ],
+          "queries": [
+            "Midnight Signal Atlas Bloom",
+            "Midnight Signal (feat. Nora Vale) Atlas Bloom",
+            "Atlas Bloom - Midnight Signal",
+            "Atlas Bloom - Midnight Signal (feat. Nora Vale)"
+          ],
+          "selected_candidate_id": "featured",
+          "score": 40.0,
+          "candidates": [
+            {
+              "candidate_id": "featured",
+              "score": 40.0,
+              "accepted": true
+            }
+          ]
+        },
+        {
+          "case_id": "same_remaster",
+          "label": "positive",
+          "expected_candidate_ids": [
+            "remaster"
+          ],
+          "queries": [
+            "Northern Lights (2011 Remaster) Paper Satellites",
+            "Paper Satellites - Northern Lights (2011 Remaster)"
+          ],
+          "selected_candidate_id": "remaster",
+          "score": 34.0,
+          "candidates": [
+            {
+              "candidate_id": "remaster",
+              "score": 34.0,
+              "accepted": true
+            }
+          ]
+        },
+        {
+          "case_id": "same_live_version",
+          "label": "positive",
+          "expected_candidate_ids": [
+            "live"
+          ],
+          "queries": [
+            "Signal Fire (Live) Mica Stone",
+            "Mica Stone - Signal Fire (Live)"
+          ],
+          "selected_candidate_id": "live",
+          "score": 34.0,
+          "candidates": [
+            {
+              "candidate_id": "live",
+              "score": 34.0,
+              "accepted": true
+            }
+          ]
+        },
+        {
+          "case_id": "live_version_conflict",
+          "label": "negative",
+          "expected_candidate_ids": [],
+          "queries": [
+            "Signal Fire Mica Stone",
+            "Mica Stone - Signal Fire"
+          ],
+          "selected_candidate_id": "wrong-live",
+          "score": 12.0,
+          "candidates": [
+            {
+              "candidate_id": "wrong-live",
+              "score": 12.0,
+              "accepted": true
+            }
+          ]
+        },
+        {
+          "case_id": "remix_version_conflict",
+          "label": "negative",
+          "expected_candidate_ids": [],
+          "queries": [
+            "Blue Static June Arcade",
+            "June Arcade - Blue Static"
+          ],
+          "selected_candidate_id": "wrong-remix",
+          "score": 18.0,
+          "candidates": [
+            {
+              "candidate_id": "wrong-remix",
+              "score": 18.0,
+              "accepted": true
+            }
+          ]
+        },
+        {
+          "case_id": "acoustic_version_conflict",
+          "label": "negative",
+          "expected_candidate_ids": [],
+          "queries": [
+            "Open Roads Lantern Coast",
+            "Lantern Coast - Open Roads"
+          ],
+          "selected_candidate_id": "wrong-acoustic",
+          "score": 20.0,
+          "candidates": [
+            {
+              "candidate_id": "wrong-acoustic",
+              "score": 20.0,
+              "accepted": true
+            }
+          ]
+        },
+        {
+          "case_id": "instrumental_version_conflict",
+          "label": "negative",
+          "expected_candidate_ids": [],
+          "queries": [
+            "Glass Rivers Hollow Maps",
+            "Hollow Maps - Glass Rivers"
+          ],
+          "selected_candidate_id": "wrong-instrumental",
+          "score": 10.0,
+          "candidates": [
+            {
+              "candidate_id": "wrong-instrumental",
+              "score": 10.0,
+              "accepted": true
+            }
+          ]
+        },
+        {
+          "case_id": "cover_wrong_artist",
+          "label": "negative",
+          "expected_candidate_ids": [],
+          "queries": [
+            "Starlit Avenue Velvet Transit",
+            "Velvet Transit - Starlit Avenue"
+          ],
+          "selected_candidate_id": null,
+          "score": null,
+          "candidates": [
+            {
+              "candidate_id": "cover",
+              "score": -5.0,
+              "accepted": false
+            }
+          ]
+        },
+        {
+          "case_id": "common_title_wrong_artist",
+          "label": "negative",
+          "expected_candidate_ids": [],
+          "queries": [
+            "Stay Iris Avenue",
+            "Iris Avenue - Stay"
+          ],
+          "selected_candidate_id": null,
+          "score": null,
+          "candidates": [
+            {
+              "candidate_id": "other-stay",
+              "score": 2.0,
+              "accepted": false
+            }
+          ]
+        },
+        {
+          "case_id": "missing_metadata_two_plausible",
+          "label": "ambiguous",
+          "expected_candidate_ids": [
+            "home-a",
+            "home-b"
+          ],
+          "queries": [
+            "Home",
+            "- Home"
+          ],
+          "selected_candidate_id": "home-a",
+          "score": 11.0,
+          "candidates": [
+            {
+              "candidate_id": "home-a",
+              "score": 11.0,
+              "accepted": true
+            },
+            {
+              "candidate_id": "home-b",
+              "score": 11.0,
+              "accepted": true
+            }
+          ]
+        },
+        {
+          "case_id": "duration_mismatch",
+          "label": "negative",
+          "expected_candidate_ids": [],
+          "queries": [
+            "Long Way Down Echo Meridian",
+            "Echo Meridian - Long Way Down"
+          ],
+          "selected_candidate_id": "extended",
+          "score": 17.0,
+          "candidates": [
+            {
+              "candidate_id": "extended",
+              "score": 17.0,
+              "accepted": true
+            }
+          ]
+        },
+        {
+          "case_id": "substring_in_shine",
+          "label": "negative",
+          "expected_candidate_ids": [],
+          "queries": [
+            "In Artist",
+            "Artist - In"
+          ],
+          "selected_candidate_id": "shine",
+          "score": 13.0,
+          "candidates": [
+            {
+              "candidate_id": "shine",
+              "score": 13.0,
+              "accepted": true
+            }
+          ]
+        },
+        {
+          "case_id": "artist_stopword_beatles_ventures",
+          "label": "negative",
+          "expected_candidate_ids": [],
+          "queries": [
+            "Home The Beatles",
+            "The Beatles - Home"
+          ],
+          "selected_candidate_id": "ventures",
+          "score": 21.0,
+          "candidates": [
+            {
+              "candidate_id": "ventures",
+              "score": 21.0,
+              "accepted": true
+            }
+          ]
+        },
+        {
+          "case_id": "equal_score_tie",
+          "label": "ambiguous",
+          "expected_candidate_ids": [
+            "tie-first",
+            "tie-second"
+          ],
+          "queries": [
+            "Parallel Quiet Frames",
+            "Quiet Frames - Parallel"
+          ],
+          "selected_candidate_id": "tie-first",
+          "score": 25.0,
+          "candidates": [
+            {
+              "candidate_id": "tie-first",
+              "score": 25.0,
+              "accepted": true
+            },
+            {
+              "candidate_id": "tie-second",
+              "score": 25.0,
+              "accepted": true
+            }
+          ]
+        },
+        {
+          "case_id": "alive_vs_live",
+          "label": "negative",
+          "expected_candidate_ids": [],
+          "queries": [
+            "Alive Solar Echo",
+            "Solar Echo - Alive"
+          ],
+          "selected_candidate_id": "alive-live",
+          "score": 20.0,
+          "candidates": [
+            {
+              "candidate_id": "alive-live",
+              "score": 20.0,
+              "accepted": true
+            }
+          ]
+        },
+        {
+          "case_id": "short_artist_a_africa",
+          "label": "positive",
+          "expected_candidate_ids": [
+            "africa"
+          ],
+          "queries": [
+            "frica A",
+            "Africa A",
+            "A - frica",
+            "A - Africa"
+          ],
+          "selected_candidate_id": null,
+          "score": null,
+          "candidates": [
+            {
+              "candidate_id": "africa",
+              "score": 2.0,
+              "accepted": false
+            }
+          ]
+        }
+      ]
+    },
+    "tidal_to_ytmusic": {
+      "source_provider": "tidal",
+      "target_provider": "ytmusic",
+      "legacy_scorer": "generic",
+      "metrics": {
+        "precision": 0.428571,
+        "recall": 0.857143,
+        "not_found_percentage": 15.789474,
+        "true_positive": 6,
+        "false_positive": 8,
+        "false_negative": 1,
+        "true_negative": 2,
+        "ambiguous_excluded": 2,
+        "requests_per_track": {
+          "value": null,
+          "status": "not_observable",
+          "reason": "pure scorer baseline does not execute provider searches"
+        }
+      },
+      "latency": {
+        "status": "measured",
+        "scope": "pure local decision and query derivation; excludes provider I/O",
+        "iterations": 200,
+        "sample_count": 3800,
+        "median_microseconds": 98.5,
+        "p95_microseconds": 190.5
+      },
+      "decisions": [
+        {
+          "case_id": "exact_metadata",
+          "label": "positive",
+          "expected_candidate_ids": [
+            "exact"
+          ],
+          "queries": [
+            "Golden Hour North Harbor",
+            "North Harbor - Golden Hour"
+          ],
+          "selected_candidate_id": "exact",
+          "score": 28.0,
+          "candidates": [
+            {
+              "candidate_id": "exact",
+              "score": 28.0,
+              "accepted": true
+            },
+            {
+              "candidate_id": "distractor",
+              "score": 19.0,
+              "accepted": true
+            }
+          ]
+        },
+        {
+          "case_id": "accent_equivalence",
+          "label": "positive",
+          "expected_candidate_ids": [
+            "accentless"
+          ],
+          "queries": [
+            "Canción del Corazón María Sol",
+            "María Sol - Canción del Corazón"
+          ],
+          "selected_candidate_id": "accentless",
+          "score": 23.0,
+          "candidates": [
+            {
+              "candidate_id": "accentless",
+              "score": 23.0,
+              "accepted": true
+            }
+          ]
+        },
+        {
+          "case_id": "unicode_cjk_exact",
+          "label": "positive",
+          "expected_candidate_ids": [
+            "cjk"
+          ],
+          "queries": [
+            "夜に駆ける 星野",
+            "星野 - 夜に駆ける"
+          ],
+          "selected_candidate_id": "cjk",
+          "score": 21.0,
+          "candidates": [
+            {
+              "candidate_id": "cjk",
+              "score": 21.0,
+              "accepted": true
+            }
+          ]
+        },
+        {
+          "case_id": "featured_artist_equivalence",
+          "label": "positive",
+          "expected_candidate_ids": [
+            "featured"
+          ],
+          "queries": [
+            "Midnight Signal Atlas Bloom",
+            "Midnight Signal (feat. Nora Vale) Atlas Bloom",
+            "Atlas Bloom - Midnight Signal",
+            "Atlas Bloom - Midnight Signal (feat. Nora Vale)"
+          ],
+          "selected_candidate_id": "featured",
+          "score": 40.0,
+          "candidates": [
+            {
+              "candidate_id": "featured",
+              "score": 40.0,
+              "accepted": true
+            }
+          ]
+        },
+        {
+          "case_id": "same_remaster",
+          "label": "positive",
+          "expected_candidate_ids": [
+            "remaster"
+          ],
+          "queries": [
+            "Northern Lights Paper Satellites",
+            "Paper Satellites - Northern Lights"
+          ],
+          "selected_candidate_id": "remaster",
+          "score": 20.0,
+          "candidates": [
+            {
+              "candidate_id": "remaster",
+              "score": 20.0,
+              "accepted": true
+            }
+          ]
+        },
+        {
+          "case_id": "same_live_version",
+          "label": "positive",
+          "expected_candidate_ids": [
+            "live"
+          ],
+          "queries": [
+            "Signal Fire Mica Stone",
+            "Mica Stone - Signal Fire"
+          ],
+          "selected_candidate_id": "live",
+          "score": 12.0,
+          "candidates": [
+            {
+              "candidate_id": "live",
+              "score": 12.0,
+              "accepted": true
+            }
+          ]
+        },
+        {
+          "case_id": "live_version_conflict",
+          "label": "negative",
+          "expected_candidate_ids": [],
+          "queries": [
+            "Signal Fire Mica Stone",
+            "Mica Stone - Signal Fire"
+          ],
+          "selected_candidate_id": "wrong-live",
+          "score": 12.0,
+          "candidates": [
+            {
+              "candidate_id": "wrong-live",
+              "score": 12.0,
+              "accepted": true
+            }
+          ]
+        },
+        {
+          "case_id": "remix_version_conflict",
+          "label": "negative",
+          "expected_candidate_ids": [],
+          "queries": [
+            "Blue Static June Arcade",
+            "June Arcade - Blue Static"
+          ],
+          "selected_candidate_id": "wrong-remix",
+          "score": 18.0,
+          "candidates": [
+            {
+              "candidate_id": "wrong-remix",
+              "score": 18.0,
+              "accepted": true
+            }
+          ]
+        },
+        {
+          "case_id": "acoustic_version_conflict",
+          "label": "negative",
+          "expected_candidate_ids": [],
+          "queries": [
+            "Open Roads Lantern Coast",
+            "Lantern Coast - Open Roads"
+          ],
+          "selected_candidate_id": "wrong-acoustic",
+          "score": 20.0,
+          "candidates": [
+            {
+              "candidate_id": "wrong-acoustic",
+              "score": 20.0,
+              "accepted": true
+            }
+          ]
+        },
+        {
+          "case_id": "instrumental_version_conflict",
+          "label": "negative",
+          "expected_candidate_ids": [],
+          "queries": [
+            "Glass Rivers Hollow Maps",
+            "Hollow Maps - Glass Rivers"
+          ],
+          "selected_candidate_id": "wrong-instrumental",
+          "score": 10.0,
+          "candidates": [
+            {
+              "candidate_id": "wrong-instrumental",
+              "score": 10.0,
+              "accepted": true
+            }
+          ]
+        },
+        {
+          "case_id": "cover_wrong_artist",
+          "label": "negative",
+          "expected_candidate_ids": [],
+          "queries": [
+            "Starlit Avenue Velvet Transit",
+            "Velvet Transit - Starlit Avenue"
+          ],
+          "selected_candidate_id": null,
+          "score": null,
+          "candidates": [
+            {
+              "candidate_id": "cover",
+              "score": -5.0,
+              "accepted": false
+            }
+          ]
+        },
+        {
+          "case_id": "common_title_wrong_artist",
+          "label": "negative",
+          "expected_candidate_ids": [],
+          "queries": [
+            "Stay Iris Avenue",
+            "Iris Avenue - Stay"
+          ],
+          "selected_candidate_id": null,
+          "score": null,
+          "candidates": [
+            {
+              "candidate_id": "other-stay",
+              "score": 2.0,
+              "accepted": false
+            }
+          ]
+        },
+        {
+          "case_id": "missing_metadata_two_plausible",
+          "label": "ambiguous",
+          "expected_candidate_ids": [
+            "home-a",
+            "home-b"
+          ],
+          "queries": [
+            "Home",
+            "- Home"
+          ],
+          "selected_candidate_id": "home-a",
+          "score": 11.0,
+          "candidates": [
+            {
+              "candidate_id": "home-a",
+              "score": 11.0,
+              "accepted": true
+            },
+            {
+              "candidate_id": "home-b",
+              "score": 11.0,
+              "accepted": true
+            }
+          ]
+        },
+        {
+          "case_id": "duration_mismatch",
+          "label": "negative",
+          "expected_candidate_ids": [],
+          "queries": [
+            "Long Way Down Echo Meridian",
+            "Echo Meridian - Long Way Down"
+          ],
+          "selected_candidate_id": "extended",
+          "score": 17.0,
+          "candidates": [
+            {
+              "candidate_id": "extended",
+              "score": 17.0,
+              "accepted": true
+            }
+          ]
+        },
+        {
+          "case_id": "substring_in_shine",
+          "label": "negative",
+          "expected_candidate_ids": [],
+          "queries": [
+            "In Artist",
+            "Artist - In"
+          ],
+          "selected_candidate_id": "shine",
+          "score": 13.0,
+          "candidates": [
+            {
+              "candidate_id": "shine",
+              "score": 13.0,
+              "accepted": true
+            }
+          ]
+        },
+        {
+          "case_id": "artist_stopword_beatles_ventures",
+          "label": "negative",
+          "expected_candidate_ids": [],
+          "queries": [
+            "Home The Beatles",
+            "The Beatles - Home"
+          ],
+          "selected_candidate_id": "ventures",
+          "score": 21.0,
+          "candidates": [
+            {
+              "candidate_id": "ventures",
+              "score": 21.0,
+              "accepted": true
+            }
+          ]
+        },
+        {
+          "case_id": "equal_score_tie",
+          "label": "ambiguous",
+          "expected_candidate_ids": [
+            "tie-first",
+            "tie-second"
+          ],
+          "queries": [
+            "Parallel Quiet Frames",
+            "Quiet Frames - Parallel"
+          ],
+          "selected_candidate_id": "tie-first",
+          "score": 25.0,
+          "candidates": [
+            {
+              "candidate_id": "tie-first",
+              "score": 25.0,
+              "accepted": true
+            },
+            {
+              "candidate_id": "tie-second",
+              "score": 25.0,
+              "accepted": true
+            }
+          ]
+        },
+        {
+          "case_id": "alive_vs_live",
+          "label": "negative",
+          "expected_candidate_ids": [],
+          "queries": [
+            "Alive Solar Echo",
+            "Solar Echo - Alive"
+          ],
+          "selected_candidate_id": "alive-live",
+          "score": 20.0,
+          "candidates": [
+            {
+              "candidate_id": "alive-live",
+              "score": 20.0,
+              "accepted": true
+            }
+          ]
+        },
+        {
+          "case_id": "short_artist_a_africa",
+          "label": "positive",
+          "expected_candidate_ids": [
+            "africa"
+          ],
+          "queries": [
+            "frica A",
+            "Africa A",
+            "A - frica",
+            "A - Africa"
+          ],
+          "selected_candidate_id": null,
+          "score": null,
+          "candidates": [
+            {
+              "candidate_id": "africa",
+              "score": 2.0,
+              "accepted": false
+            }
+          ]
+        }
+      ]
+    },
+    "spotify_to_ytmusic": {
+      "source_provider": "spotify",
+      "target_provider": "ytmusic",
+      "legacy_scorer": "generic",
+      "metrics": {
+        "precision": 0.428571,
+        "recall": 0.857143,
+        "not_found_percentage": 15.789474,
+        "true_positive": 6,
+        "false_positive": 8,
+        "false_negative": 1,
+        "true_negative": 2,
+        "ambiguous_excluded": 2,
+        "requests_per_track": {
+          "value": null,
+          "status": "not_observable",
+          "reason": "pure scorer baseline does not execute provider searches"
+        }
+      },
+      "latency": {
+        "status": "measured",
+        "scope": "pure local decision and query derivation; excludes provider I/O",
+        "iterations": 200,
+        "sample_count": 3800,
+        "median_microseconds": 98.9,
+        "p95_microseconds": 226.8
+      },
+      "decisions": [
+        {
+          "case_id": "exact_metadata",
+          "label": "positive",
+          "expected_candidate_ids": [
+            "exact"
+          ],
+          "queries": [
+            "Golden Hour North Harbor",
+            "North Harbor - Golden Hour"
+          ],
+          "selected_candidate_id": "exact",
+          "score": 28.0,
+          "candidates": [
+            {
+              "candidate_id": "exact",
+              "score": 28.0,
+              "accepted": true
+            },
+            {
+              "candidate_id": "distractor",
+              "score": 19.0,
+              "accepted": true
+            }
+          ]
+        },
+        {
+          "case_id": "accent_equivalence",
+          "label": "positive",
+          "expected_candidate_ids": [
+            "accentless"
+          ],
+          "queries": [
+            "Canción del Corazón María Sol",
+            "María Sol - Canción del Corazón"
+          ],
+          "selected_candidate_id": "accentless",
+          "score": 23.0,
+          "candidates": [
+            {
+              "candidate_id": "accentless",
+              "score": 23.0,
+              "accepted": true
+            }
+          ]
+        },
+        {
+          "case_id": "unicode_cjk_exact",
+          "label": "positive",
+          "expected_candidate_ids": [
+            "cjk"
+          ],
+          "queries": [
+            "夜に駆ける 星野",
+            "星野 - 夜に駆ける"
+          ],
+          "selected_candidate_id": "cjk",
+          "score": 21.0,
+          "candidates": [
+            {
+              "candidate_id": "cjk",
+              "score": 21.0,
+              "accepted": true
+            }
+          ]
+        },
+        {
+          "case_id": "featured_artist_equivalence",
+          "label": "positive",
+          "expected_candidate_ids": [
+            "featured"
+          ],
+          "queries": [
+            "Midnight Signal Atlas Bloom",
+            "Midnight Signal (feat. Nora Vale) Atlas Bloom",
+            "Atlas Bloom - Midnight Signal",
+            "Atlas Bloom - Midnight Signal (feat. Nora Vale)"
+          ],
+          "selected_candidate_id": "featured",
+          "score": 40.0,
+          "candidates": [
+            {
+              "candidate_id": "featured",
+              "score": 40.0,
+              "accepted": true
+            }
+          ]
+        },
+        {
+          "case_id": "same_remaster",
+          "label": "positive",
+          "expected_candidate_ids": [
+            "remaster"
+          ],
+          "queries": [
+            "Northern Lights (2011 Remaster) Paper Satellites",
+            "Paper Satellites - Northern Lights (2011 Remaster)"
+          ],
+          "selected_candidate_id": "remaster",
+          "score": 34.0,
+          "candidates": [
+            {
+              "candidate_id": "remaster",
+              "score": 34.0,
+              "accepted": true
+            }
+          ]
+        },
+        {
+          "case_id": "same_live_version",
+          "label": "positive",
+          "expected_candidate_ids": [
+            "live"
+          ],
+          "queries": [
+            "Signal Fire (Live) Mica Stone",
+            "Mica Stone - Signal Fire (Live)"
+          ],
+          "selected_candidate_id": "live",
+          "score": 34.0,
+          "candidates": [
+            {
+              "candidate_id": "live",
+              "score": 34.0,
+              "accepted": true
+            }
+          ]
+        },
+        {
+          "case_id": "live_version_conflict",
+          "label": "negative",
+          "expected_candidate_ids": [],
+          "queries": [
+            "Signal Fire Mica Stone",
+            "Mica Stone - Signal Fire"
+          ],
+          "selected_candidate_id": "wrong-live",
+          "score": 12.0,
+          "candidates": [
+            {
+              "candidate_id": "wrong-live",
+              "score": 12.0,
+              "accepted": true
+            }
+          ]
+        },
+        {
+          "case_id": "remix_version_conflict",
+          "label": "negative",
+          "expected_candidate_ids": [],
+          "queries": [
+            "Blue Static June Arcade",
+            "June Arcade - Blue Static"
+          ],
+          "selected_candidate_id": "wrong-remix",
+          "score": 18.0,
+          "candidates": [
+            {
+              "candidate_id": "wrong-remix",
+              "score": 18.0,
+              "accepted": true
+            }
+          ]
+        },
+        {
+          "case_id": "acoustic_version_conflict",
+          "label": "negative",
+          "expected_candidate_ids": [],
+          "queries": [
+            "Open Roads Lantern Coast",
+            "Lantern Coast - Open Roads"
+          ],
+          "selected_candidate_id": "wrong-acoustic",
+          "score": 20.0,
+          "candidates": [
+            {
+              "candidate_id": "wrong-acoustic",
+              "score": 20.0,
+              "accepted": true
+            }
+          ]
+        },
+        {
+          "case_id": "instrumental_version_conflict",
+          "label": "negative",
+          "expected_candidate_ids": [],
+          "queries": [
+            "Glass Rivers Hollow Maps",
+            "Hollow Maps - Glass Rivers"
+          ],
+          "selected_candidate_id": "wrong-instrumental",
+          "score": 10.0,
+          "candidates": [
+            {
+              "candidate_id": "wrong-instrumental",
+              "score": 10.0,
+              "accepted": true
+            }
+          ]
+        },
+        {
+          "case_id": "cover_wrong_artist",
+          "label": "negative",
+          "expected_candidate_ids": [],
+          "queries": [
+            "Starlit Avenue Velvet Transit",
+            "Velvet Transit - Starlit Avenue"
+          ],
+          "selected_candidate_id": null,
+          "score": null,
+          "candidates": [
+            {
+              "candidate_id": "cover",
+              "score": -5.0,
+              "accepted": false
+            }
+          ]
+        },
+        {
+          "case_id": "common_title_wrong_artist",
+          "label": "negative",
+          "expected_candidate_ids": [],
+          "queries": [
+            "Stay Iris Avenue",
+            "Iris Avenue - Stay"
+          ],
+          "selected_candidate_id": null,
+          "score": null,
+          "candidates": [
+            {
+              "candidate_id": "other-stay",
+              "score": 2.0,
+              "accepted": false
+            }
+          ]
+        },
+        {
+          "case_id": "missing_metadata_two_plausible",
+          "label": "ambiguous",
+          "expected_candidate_ids": [
+            "home-a",
+            "home-b"
+          ],
+          "queries": [
+            "Home",
+            "- Home"
+          ],
+          "selected_candidate_id": "home-a",
+          "score": 11.0,
+          "candidates": [
+            {
+              "candidate_id": "home-a",
+              "score": 11.0,
+              "accepted": true
+            },
+            {
+              "candidate_id": "home-b",
+              "score": 11.0,
+              "accepted": true
+            }
+          ]
+        },
+        {
+          "case_id": "duration_mismatch",
+          "label": "negative",
+          "expected_candidate_ids": [],
+          "queries": [
+            "Long Way Down Echo Meridian",
+            "Echo Meridian - Long Way Down"
+          ],
+          "selected_candidate_id": "extended",
+          "score": 17.0,
+          "candidates": [
+            {
+              "candidate_id": "extended",
+              "score": 17.0,
+              "accepted": true
+            }
+          ]
+        },
+        {
+          "case_id": "substring_in_shine",
+          "label": "negative",
+          "expected_candidate_ids": [],
+          "queries": [
+            "In Artist",
+            "Artist - In"
+          ],
+          "selected_candidate_id": "shine",
+          "score": 13.0,
+          "candidates": [
+            {
+              "candidate_id": "shine",
+              "score": 13.0,
+              "accepted": true
+            }
+          ]
+        },
+        {
+          "case_id": "artist_stopword_beatles_ventures",
+          "label": "negative",
+          "expected_candidate_ids": [],
+          "queries": [
+            "Home The Beatles",
+            "The Beatles - Home"
+          ],
+          "selected_candidate_id": "ventures",
+          "score": 21.0,
+          "candidates": [
+            {
+              "candidate_id": "ventures",
+              "score": 21.0,
+              "accepted": true
+            }
+          ]
+        },
+        {
+          "case_id": "equal_score_tie",
+          "label": "ambiguous",
+          "expected_candidate_ids": [
+            "tie-first",
+            "tie-second"
+          ],
+          "queries": [
+            "Parallel Quiet Frames",
+            "Quiet Frames - Parallel"
+          ],
+          "selected_candidate_id": "tie-first",
+          "score": 25.0,
+          "candidates": [
+            {
+              "candidate_id": "tie-first",
+              "score": 25.0,
+              "accepted": true
+            },
+            {
+              "candidate_id": "tie-second",
+              "score": 25.0,
+              "accepted": true
+            }
+          ]
+        },
+        {
+          "case_id": "alive_vs_live",
+          "label": "negative",
+          "expected_candidate_ids": [],
+          "queries": [
+            "Alive Solar Echo",
+            "Solar Echo - Alive"
+          ],
+          "selected_candidate_id": "alive-live",
+          "score": 20.0,
+          "candidates": [
+            {
+              "candidate_id": "alive-live",
+              "score": 20.0,
+              "accepted": true
+            }
+          ]
+        },
+        {
+          "case_id": "short_artist_a_africa",
+          "label": "positive",
+          "expected_candidate_ids": [
+            "africa"
+          ],
+          "queries": [
+            "frica A",
+            "Africa A",
+            "A - frica",
+            "A - Africa"
+          ],
+          "selected_candidate_id": null,
+          "score": null,
+          "candidates": [
+            {
+              "candidate_id": "africa",
+              "score": 2.0,
+              "accepted": false
+            }
+          ]
+        }
+      ]
+    }
+  }
+}

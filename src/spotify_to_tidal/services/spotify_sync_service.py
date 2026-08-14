@@ -22,6 +22,7 @@ from tqdm import tqdm
 from ..config import AppConfig
 from ..domain.exports import write_simple_not_found_log
 from ..domain.models import PlaylistRef, SyncResult
+from ..domain.matching.track_tokens import from_spotify
 from ..domain.matching.spotify_tidal import match
 from ..domain.matching.text import canonicalize_text, simple
 from ..infrastructure.cache import (
@@ -43,6 +44,8 @@ from ..providers.tidal import (
 )
 from .pipeline import run_governed_batch
 from .protocols import SpotifySession, TidalSession
+from .matcher_activation import MatchAuthority
+from .shadow_matching import ShadowMatchRunner, track_identity_from_source
 from .tidal_destination import (
     dedupe_ids,
     emit_progress,
@@ -304,6 +307,85 @@ async def search_new_tracks_on_tidal(
         write_simple_not_found_log(not_found_lines, playlist_name)
 
 
+async def _observe_spotify_shadow(
+    spotify_tracks: Sequence[dict],
+    track_cache: TrackMatchCache,
+    shadow_runner: ShadowMatchRunner | None,
+    *,
+    max_concurrency: int,
+) -> None:
+    """Compare every final legacy outcome without changing it."""
+    if shadow_runner is None:
+        return
+
+    async def _observe(track: dict, _limiter: AsyncRateLimiter | None) -> None:
+        source_id = track.get("id") or ""
+        try:
+            await shadow_runner.observe(
+                source_track=track_identity_from_source(
+                    "spotify", track, from_spotify(track)
+                ),
+                target_provider="tidal",
+                legacy_target_id=(track_cache.get(source_id) if source_id else None),
+            )
+        except Exception:  # noqa: BLE001 — shadow can never affect legacy
+            log.warning(
+                "Shadow matching failed for spotify:%s",
+                source_id,
+                exc_info=True,
+            )
+
+    await run_governed_batch(
+        spotify_tracks,
+        _observe,
+        max_concurrency=max_concurrency,
+    )
+
+
+async def _match_spotify_v2(
+    spotify_tracks: Sequence[dict],
+    track_cache: TrackMatchCache,
+    failure_cache: MatchFailureDatabase,
+    authority: MatchAuthority | None,
+    *,
+    max_concurrency: int,
+) -> None:
+    """Decide every track with v2 and record positive facts in the cache.
+
+    In v2 mode the engine's selected id becomes the id written to Tidal;
+    positive outcomes are stored in the legacy match cache (shared facts)
+    and a v2 negative never touches the legacy failure cache, so rolling
+    back to ``legacy`` mode stays clean.
+    """
+    if authority is None:
+        return
+
+    async def _decide(track: dict, _limiter: AsyncRateLimiter | None) -> None:
+        source_id = track.get("id") or ""
+        try:
+            decision = await authority.decide(
+                track_identity_from_source("spotify", track, from_spotify(track)),
+                "tidal",
+            )
+            if decision.status in {"exact", "matched"} and decision.selected:
+                v2_id = decision.selected.native_id
+                if source_id:
+                    track_cache.insert((source_id, v2_id))
+                    failure_cache.remove_match_failure(source_id)
+        except Exception:  # noqa: BLE001 — v2 can never break the run
+            log.warning(
+                "v2 matching failed for spotify:%s",
+                source_id,
+                exc_info=True,
+            )
+
+    await run_governed_batch(
+        spotify_tracks,
+        _decide,
+        max_concurrency=max_concurrency,
+    )
+
+
 # ---------------------------------------------------------------------------
 # Async core
 # ---------------------------------------------------------------------------
@@ -315,6 +397,9 @@ async def sync_playlist(
     config: AppConfig,
     track_cache: TrackMatchCache,
     failure_cache: MatchFailureDatabase,
+    *,
+    shadow_runner: ShadowMatchRunner | None = None,
+    authority: MatchAuthority | None = None,
 ) -> SyncResult:
     """Sync ``spotify_playlist`` into ``tidal_playlist`` (creating it if needed).
 
@@ -342,14 +427,30 @@ async def sync_playlist(
     )
 
     populate_track_match_cache(spotify_tracks, old_tidal_tracks, track_cache)
-    await search_new_tracks_on_tidal(
-        tidal_session,
-        spotify_tracks,
-        spotify_playlist["name"],
-        config,
-        track_cache,
-        failure_cache,
-    )
+    if authority is not None:
+        await _match_spotify_v2(
+            spotify_tracks,
+            track_cache,
+            failure_cache,
+            authority,
+            max_concurrency=config.max_concurrency,
+        )
+    else:
+        await search_new_tracks_on_tidal(
+            tidal_session,
+            spotify_tracks,
+            spotify_playlist["name"],
+            config,
+            track_cache,
+            failure_cache,
+        )
+    if shadow_runner is not None and authority is None:
+        await _observe_spotify_shadow(
+            spotify_tracks,
+            track_cache,
+            shadow_runner,
+            max_concurrency=config.max_concurrency,
+        )
     new_tidal_track_ids = get_tracks_for_new_tidal_playlist(spotify_tracks, track_cache)
 
     # Diff-based rewrite (non-destructive): add the new tracks and remove
@@ -380,6 +481,9 @@ async def sync_favorites(
     config: AppConfig,
     track_cache: TrackMatchCache,
     failure_cache: MatchFailureDatabase,
+    *,
+    shadow_runner: ShadowMatchRunner | None = None,
+    authority: MatchAuthority | None = None,
 ) -> SyncResult:
     """Sync the user's Spotify liked songs into their Tidal favorites.
 
@@ -394,11 +498,27 @@ async def sync_favorites(
     )
 
     populate_track_match_cache(spotify_tracks, old_tidal_tracks, track_cache)
-    await search_new_tracks_on_tidal(
-        tidal_session, spotify_tracks, "Favorites", config, track_cache,
-        failure_cache,
-        progress_cb=lambda done, total: emit_progress(done, total, 0),
-    )
+    if authority is not None:
+        await _match_spotify_v2(
+            spotify_tracks,
+            track_cache,
+            failure_cache,
+            authority,
+            max_concurrency=config.max_concurrency,
+        )
+    else:
+        await search_new_tracks_on_tidal(
+            tidal_session, spotify_tracks, "Favorites", config, track_cache,
+            failure_cache,
+            progress_cb=lambda done, total: emit_progress(done, total, 0),
+        )
+    if shadow_runner is not None and authority is None:
+        await _observe_spotify_shadow(
+            spotify_tracks,
+            track_cache,
+            shadow_runner,
+            max_concurrency=config.max_concurrency,
+        )
 
     existing_favorite_ids = {t.id for t in old_tidal_tracks}
     new_ids = dedupe_ids(
@@ -480,6 +600,8 @@ async def _sync_all_playlists(
     config: AppConfig,
     track_cache: TrackMatchCache,
     failure_cache: MatchFailureDatabase,
+    shadow_runner: ShadowMatchRunner | None = None,
+    authority: MatchAuthority | None = None,
 ) -> SyncResult:
     """Sync every ``(spotify_playlist, tidal_playlist|None)`` in parallel.
 
@@ -491,6 +613,11 @@ async def _sync_all_playlists(
     async def _one(pair: PlaylistRef) -> SyncResult:
         async with sem:
             sp, td = pair
+            extra = {}
+            if shadow_runner is not None:
+                extra["shadow_runner"] = shadow_runner
+            if authority is not None:
+                extra["authority"] = authority
             return await sync_playlist(
                 spotify_session,
                 tidal_session,
@@ -499,6 +626,7 @@ async def _sync_all_playlists(
                 config,
                 track_cache,
                 failure_cache,
+                **extra,
             )
 
     # Progreso en vivo: cada playlist que termina emite el acumulado sobre
@@ -544,6 +672,8 @@ def sync_playlists_wrapper(
     *,
     track_cache: TrackMatchCache | None = None,
     failure_cache: MatchFailureDatabase | None = None,
+    shadow_runner: ShadowMatchRunner | None = None,
+    authority: MatchAuthority | None = None,
 ) -> SyncResult:
     """Sync every ``(spotify_playlist, tidal_playlist|None)`` in parallel.
 
@@ -554,7 +684,14 @@ def sync_playlists_wrapper(
     fc = failure_cache if failure_cache is not None else default_fc
     return asyncio.run(
         _sync_all_playlists(
-            spotify_session, tidal_session, playlists, config, tc, fc
+            spotify_session,
+            tidal_session,
+            playlists,
+            config,
+            tc,
+            fc,
+            shadow_runner,
+            authority,
         )
     )
 
@@ -566,6 +703,8 @@ def sync_favorites_wrapper(
     *,
     track_cache: TrackMatchCache | None = None,
     failure_cache: MatchFailureDatabase | None = None,
+    shadow_runner: ShadowMatchRunner | None = None,
+    authority: MatchAuthority | None = None,
 ) -> SyncResult:
     """Sync Spotify liked songs into Tidal favorites.
 
@@ -575,7 +714,15 @@ def sync_favorites_wrapper(
     tc = track_cache if track_cache is not None else default_tc
     fc = failure_cache if failure_cache is not None else default_fc
     return asyncio.run(
-        sync_favorites(spotify_session, tidal_session, config, tc, fc)
+        sync_favorites(
+            spotify_session,
+            tidal_session,
+            config,
+            tc,
+            fc,
+            shadow_runner=shadow_runner,
+            authority=authority,
+        )
     )
 
 

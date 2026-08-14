@@ -3,7 +3,16 @@
 import json
 from types import SimpleNamespace
 
+from spotify_to_tidal.domain.matching.v2 import (
+    CatalogTrack,
+    InMemoryCatalogAdapter,
+    TrackMatchingEngine,
+)
 from spotify_to_tidal.infrastructure.cache import TrackMatchCache
+from spotify_to_tidal.services.shadow_matching import (
+    ShadowComparisonCollector,
+    ShadowMatchRunner,
+)
 from spotify_to_tidal.services.spotify_sync_service import (
     get_new_spotify_tracks,
     get_tracks_for_new_tidal_playlist,
@@ -11,6 +20,17 @@ from spotify_to_tidal.services.spotify_sync_service import (
     sync_favorites_wrapper,
     sync_playlists_wrapper,
 )
+
+
+def _tidal_shadow_runner(*tracks):
+    collector = ShadowComparisonCollector()
+    runner = ShadowMatchRunner(
+        TrackMatchingEngine(
+            {"tidal": InMemoryCatalogAdapter("tidal", list(tracks))}
+        ),
+        collector,
+    )
+    return runner, collector
 
 
 def _failure_cache_stub(known: set | None = None):
@@ -157,6 +177,87 @@ def test_sync_favorites_wrapper_counts_existing_matches(mocker):
     tidal.user.favorites.add_track.assert_not_called()
 
 
+def test_sync_favorites_wrapper_shadows_cached_match_without_changing_legacy_write(
+    mocker,
+):
+    track_cache = TrackMatchCache()
+    track_cache.insert(("s1", 100))
+    spotify_track = {
+        "id": "s1",
+        "name": "Golden Hour",
+        "artists": [{"name": "North Harbor"}],
+        "duration_ms": 201_000,
+    }
+    _patch_favorites_pipeline(mocker, tracks=[spotify_track], existing=[])
+    tidal = _make_tidal_session(mocker)
+    runner, collector = _tidal_shadow_runner(
+        CatalogTrack(
+            provider="tidal",
+            native_id="200",
+            title="Golden Hour",
+            artists=("North Harbor",),
+            duration_ms=201_000,
+        )
+    )
+
+    stats = sync_favorites_wrapper(
+        mocker.Mock(),
+        tidal,
+        SimpleNamespace(max_concurrency=1, rate_limit=10),
+        track_cache=track_cache,
+        failure_cache=_failure_cache_stub(),
+        shadow_runner=runner,
+    )
+
+    comparison = collector.snapshot().comparisons[0]
+    assert stats == {"total": 1, "matched": 1, "not_found": 0}
+    tidal.user.favorites.add_track.assert_called_once_with(100)
+    assert comparison.legacy_target_id == "100"
+    assert comparison.v2_target_id == "200"
+    assert comparison.disagreement == "candidate_disagreement"
+
+
+def test_sync_favorites_wrapper_isolates_shadow_failure_from_legacy_write(mocker):
+    class _BrokenEngine:
+        async def find_match(self, _source_track, _target_provider):
+            raise RuntimeError("shadow failure")
+
+    track_cache = TrackMatchCache()
+    track_cache.insert(("s1", 100))
+    _patch_favorites_pipeline(
+        mocker,
+        tracks=[
+            {
+                "id": "s1",
+                "name": "Golden Hour",
+                "artists": [{"name": "North Harbor"}],
+                "duration_ms": 201_000,
+            }
+        ],
+        existing=[],
+    )
+    tidal = _make_tidal_session(mocker)
+    collector = ShadowComparisonCollector()
+    runner = ShadowMatchRunner(_BrokenEngine(), collector)
+
+    stats = sync_favorites_wrapper(
+        mocker.Mock(),
+        tidal,
+        SimpleNamespace(max_concurrency=1, rate_limit=10),
+        track_cache=track_cache,
+        failure_cache=_failure_cache_stub(),
+        shadow_runner=runner,
+    )
+
+    comparison = collector.snapshot().comparisons[0]
+    assert stats == {"total": 1, "matched": 1, "not_found": 0}
+    assert track_cache.get("s1") == 100
+    tidal.user.favorites.add_track.assert_called_once_with(100)
+    assert comparison.legacy_target_id == "100"
+    assert comparison.v2_status == "error"
+    assert comparison.disagreement == "shadow_error"
+
+
 def test_sync_favorites_wrapper_empty_playlist(mocker):
     """T-08 edge case: no favorite tracks → zeroed stats, no Tidal work."""
     track_cache = TrackMatchCache()
@@ -199,6 +300,61 @@ def test_sync_playlists_wrapper_aggregates_stats(mocker):
     )
 
     assert stats == {"total": 15, "matched": 14, "not_found": 1}
+
+
+def test_sync_playlists_wrapper_shadows_cached_failure_without_changing_legacy_result(
+    mocker, tmp_path
+):
+    from spotify_to_tidal.infrastructure.cache import MatchFailureDatabase
+    from spotify_to_tidal.services import spotify_sync_service as svc
+
+    spotify_track = {
+        "id": "s1",
+        "name": "Golden Hour",
+        "artists": [{"name": "North Harbor"}],
+        "duration_ms": 201_000,
+    }
+
+    async def _fetch(*_args, **_kwargs):
+        return [spotify_track]
+
+    async def _load(*_args, **_kwargs):
+        return mocker.Mock(), []
+
+    mocker.patch.object(svc, "fetch_playlist_tracks", new=_fetch)
+    mocker.patch.object(svc, "load_or_create_playlist", new=_load)
+    rewrite = mocker.patch.object(svc, "rewrite_playlist_contents")
+    legacy_search = mocker.patch.object(svc, "tidal_search")
+    failure_cache = MatchFailureDatabase(str(tmp_path / "failures.db"))
+    failure_cache.cache_match_failure("s1")
+    runner, collector = _tidal_shadow_runner(
+        CatalogTrack(
+            provider="tidal",
+            native_id="200",
+            title="Golden Hour",
+            artists=("North Harbor",),
+            duration_ms=201_000,
+        )
+    )
+
+    stats = sync_playlists_wrapper(
+        mocker.Mock(),
+        mocker.Mock(),
+        [({"name": "Source", "description": "", "tracks": {"total": 1}}, None)],
+        SimpleNamespace(max_concurrency=2, rate_limit=10),
+        track_cache=TrackMatchCache(),
+        failure_cache=failure_cache,
+        shadow_runner=runner,
+    )
+
+    comparison = collector.snapshot().comparisons[0]
+    assert stats == {"total": 1, "matched": 0, "not_found": 1}
+    assert failure_cache.has_match_failure("s1")
+    legacy_search.assert_not_called()
+    rewrite.assert_awaited_once_with(mocker.ANY, [], [])
+    assert comparison.legacy_status == "not_found"
+    assert comparison.v2_target_id == "200"
+    assert comparison.disagreement == "legacy_not_found_v2_match"
 
 
 def test_search_new_tracks_treats_exhausted_search_as_not_found(mocker, tmp_path):
