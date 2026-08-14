@@ -175,6 +175,16 @@ function applyEnvToConnect() {
 }
 
 async function realAuth(name) {
+  // Spotify: sin credenciales reales el OAuth no puede arrancar. El modal
+  // de configuración guía al usuario (crear la app + pegar datos, sin
+  // tocar archivos) y al guardar continúa el flujo automáticamente.
+  if (name === "spotify" || name === "spotifySource" || name === "spotifyTarget") {
+    await refreshEnv();
+    if (SpotifySetup.needsSpotifySetup(envState)) {
+      openSpotifySetupModal(() => realAuth(name));
+      return;
+    }
+  }
   const s = SERVICES[name];
   $(s.btn).disabled = true;
   $(s.btn).textContent = "Conectando...";
@@ -267,6 +277,25 @@ function initReal() {
       else realAuth(name);
     });
     $(SERVICES[name].logout).addEventListener("click", () => logoutProvider(name));
+  });
+
+  $("btnSpotifySetupSave").addEventListener("click", saveSpotifySetup);
+  $("btnSpotifySetupClose").addEventListener("click", closeSpotifySetupModal);
+  $("spotifySetupBackdrop").addEventListener("click", closeSpotifySetupModal);
+  $("btnSpotifySetupOpen").addEventListener("click", () => {
+    adapter.openExternal("https://developer.spotify.com/dashboard");
+  });
+  $("spotifySetupPanel").addEventListener("keydown", (event) => {
+    if (event.key === "Escape") {
+      closeSpotifySetupModal();
+      return;
+    }
+    trapTabFocus($("spotifySetupPanel"), event);
+  });
+  ["spotifyClientIdInput", "spotifyClientSecretInput", "spotifyUsernameInput"].forEach((id) => {
+    $(id).addEventListener("input", (e) => {
+      $("btnSpotifySetupSave").disabled = !e.target.value.trim() || spotifySetupBusy;
+    });
   });
 
   refreshEnv()

@@ -22,6 +22,8 @@ pub struct EnvSnapshot {
     pub python_path: String,
     pub config_path: String,
     pub spotify_ok: bool,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub spotify_username: Option<String>,
     pub spotify_token: bool,
     pub spotify_source: bool,
     pub spotify_target: bool,
@@ -97,9 +99,12 @@ pub fn env_snapshot(
         ),
         None => (String::new(), String::new()),
     };
+    let spotify_username = spotify.and_then(|m| as_str(m, "username"));
     let spotify_ok = !spotify_client_id.is_empty()
         && !spotify_client_secret.is_empty()
-        && !yt_placeholders(&spotify_client_id, &spotify_client_secret);
+        && !yt_placeholders(&spotify_client_id, &spotify_client_secret)
+        && spotify_username.as_deref() != Some(crate::spotify_config::PLACEHOLDER_USERNAME);
+    let spotify_username = spotify_username.filter(|u| u != crate::spotify_config::PLACEHOLDER_USERNAME);
 
     // YouTube: la sesión oficial vive cifrada en el keyring; los archivos
     // de ytmusicapi se conservan como compatibilidad avanzada.
@@ -145,6 +150,7 @@ pub fn env_snapshot(
         python_path,
         config_path: ctx.config_path.display().to_string(),
         spotify_ok,
+        spotify_username,
         spotify_token: sessions.spotify_token,
         spotify_source: sessions.spotify_source,
         spotify_target: sessions.spotify_target,
@@ -244,6 +250,18 @@ mod tests {
         );
         let snap = env_snapshot(&ctx, None, &tidal::SessionChecks::default(), None, false, true, "py".into());
         assert!(snap.spotify_ok);
+    }
+
+    #[test]
+    fn spotify_ok_requires_real_username() {
+        let dir = tempfile::tempdir().unwrap();
+        let ctx = write_config(
+            dir.path(),
+            "spotify:\n  client_id: abc123\n  client_secret: def456\n  username: your_spotify_username\n",
+        );
+        let snap = env_snapshot(&ctx, None, &tidal::SessionChecks::default(), None, false, true, "py".into());
+        assert!(!snap.spotify_ok, "el username de ejemplo invalida la config");
+        assert_eq!(snap.spotify_username, None);
     }
 
     #[test]

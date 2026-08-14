@@ -236,14 +236,33 @@ How the pieces fit together:
   loopback on 127.0.0.1); the renderer never receives tokens.
 - **config.yml**: in dev it lives at the repo root; in a packaged install it
   is created per-user under the app data dir on first run.
+- **Engine selection**: in dev (`debug_assertions`) the shell always uses the
+  project `.venv` directly; the packaged engine applies only in release
+  builds (installer). A stale sidecar in `target/debug` must never override
+  the `.venv` — if it did, the app would run embedded code out of date with
+  `src/`.
 - The engine is bundled as `relay-core.exe` (PyInstaller onefile) via
-  `bundle.externalBin`; in dev the shell uses the project `.venv` directly.
+  `bundle.externalBin`. Rebuild it after engine changes (`src/`) with:
 
-QA mode (same flags as the legacy Electron shell):
+  ```bash
+  .venv/Scripts/python.exe -m PyInstaller relay-core.spec --noconfirm \
+      --distpath src-tauri/binaries --workpath src-tauri/target/pyinstaller
+  mv -f src-tauri/binaries/relay-core.exe \
+        src-tauri/binaries/relay-core-x86_64-pc-windows-msvc.exe
+  ```
+
+  The launcher (`relay_core_launcher.py`) dispatches the module names the
+  shell invokes (`spotify_to_tidal`, `scripts.auth_desktop`,
+  `scripts.ytmusic_browser_setup`) with the same argv contract as
+  `python -m`.
+
+QA mode (same flags as the legacy Electron shell; tauri v2 does not forward
+app args through `npm run dev`, so run the dev binary directly):
 
 ```bash
-RELAY_QA=1 npm run dev -- --smoke   # env:check end-to-end, exit 0
-RELAY_QA=1 npm run dev -- --env     # diagnóstico JSON
+cargo build --manifest-path src-tauri/Cargo.toml
+RELAY_QA=1 src-tauri/target/debug/relay.exe --smoke   # env:check end-to-end, exit 0
+RELAY_QA=1 src-tauri/target/debug/relay.exe --env     # diagnóstico JSON
 ```
 
 ---

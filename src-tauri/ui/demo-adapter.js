@@ -35,6 +35,7 @@
       authStart: () =>
         new Promise((resolve) => setTimeout(() => resolve({ ok: true }), authDelay)),
       authLogout: () => Promise.resolve({ ok: true, removed: [] }),
+      spotifyConfigure: () => Promise.resolve({ ok: true }),
       onAuthLine: noopUnsubscribe,
 
       // YouTube: OAuth simulado

@@ -491,6 +491,52 @@
       </details>
     </section>
 
+    <!-- ============ CONFIGURACIÓN SPOTIFY (credenciales de la app de desarrollador) ============ -->
+    <div class="review-backdrop" id="spotifySetupBackdrop" hidden></div>
+    <section class="review-panel spotify-setup" id="spotifySetupPanel" role="dialog" aria-modal="true" aria-labelledby="spotifySetupTitle" hidden>
+      <div class="review-panel__head">
+        <div>
+          <p class="yt-setup__eyebrow">Configuración de Spotify</p>
+          <h2 id="spotifySetupTitle">Conectá tu app de Spotify</h2>
+        </div>
+        <button class="review-panel__close" id="btnSpotifySetupClose" type="button" aria-label="Cerrar la configuración">Cerrar</button>
+      </div>
+
+      <p class="spotify-setup__intro">Relay necesita las credenciales de una app de Spotify para autorizar la conexión. Creala una sola vez y pegá sus datos acá — no tenés que tocar ningún archivo.</p>
+
+      <ol class="yt-setup__steps">
+        <li class="yt-setup__row">
+          <div class="yt-setup__step-text">
+            <p class="yt-setup__step-title">Creá la app</p>
+            <p class="yt-setup__step-hint">En el dashboard, botón <em>Create app</em>. El nombre y la descripción son libres.</p>
+          </div>
+          <button class="btn btn--secondary btn--sm" id="btnSpotifySetupOpen" type="button">Abrir developer.spotify.com</button>
+        </li>
+        <li>
+          <p class="yt-setup__step-title">Registrá el redirect URI</p>
+          <p class="yt-setup__step-hint">En <em>Edit settings</em> de la app, pegá exactamente esta dirección:</p>
+          <p class="spotify-setup__redirect"><code>http://127.0.0.1:8888/callback</code></p>
+        </li>
+        <li>
+          <div class="spotify-setup__fields">
+            <label class="yt-setup__label" for="spotifyClientIdInput">Client ID</label>
+            <input class="spotify-setup__input" id="spotifyClientIdInput" type="text" spellcheck="false" autocomplete="off" placeholder="32 caracteres alfanuméricos" aria-label="Client ID de la app de Spotify" />
+            <label class="yt-setup__label" for="spotifyClientSecretInput">Client Secret</label>
+            <input class="spotify-setup__input" id="spotifyClientSecretInput" type="password" spellcheck="false" autocomplete="off" placeholder="Se muestra una sola vez en el dashboard" aria-label="Client Secret de la app de Spotify" />
+            <label class="yt-setup__label" for="spotifyUsernameInput">Usuario de Spotify</label>
+            <input class="spotify-setup__input" id="spotifyUsernameInput" type="text" spellcheck="false" autocomplete="off" placeholder="tu-usuario (sin @)" aria-label="Usuario de Spotify" />
+          </div>
+          <div class="yt-setup__status-wrap" id="spotifySetupStatusWrap" hidden>
+            <span class="yt-setup__status-dot" aria-hidden="true"></span>
+            <p class="yt-setup__status" id="spotifySetupStatus" role="status" aria-live="polite"></p>
+          </div>
+          <div class="yt-setup__save-row">
+            <button class="btn btn--primary" id="btnSpotifySetupSave" type="button" disabled>Guardar y conectar</button>
+          </div>
+        </li>
+      </ol>
+    </section>
+
     <!-- ============ PANTALLA 3: SINCRONIZAR ============ -->
     <section class="screen" data-step="3" hidden>
       <div class="screen__head screen__head--center">
@@ -646,6 +692,7 @@
 <script src="route-model.js"></script>
 <script src="sync-request.js"></script>
 <script src="yt-setup.js"></script>
+<script src="spotify-setup.js"></script>
 <script src="sync-log.js"></script>
 <script src="playlist-list.js"></script>
 <script src="dom.js"></script>

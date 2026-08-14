@@ -26,6 +26,14 @@ __all__ = ["main"]
 
 AUTH_OK_PREFIX = "AUTH_OK"
 
+# Valores de ejemplo de config.yml: son truthy pero inútiles, y mandar a
+# spotipy con ellos cuelga el flujo esperando un callback que nunca llega.
+PLACEHOLDER_CREDENTIALS = {
+    "your_client_id",
+    "your_client_secret",
+    "your_spotify_username",
+}
+
 
 def _fail(message: str) -> NoReturn:
     print(message, file=sys.stderr)
@@ -48,6 +56,17 @@ def auth_spotify(cache_file: str | None = None) -> None:
         _fail(
             "config.yml no tiene client_id/client_secret de Spotify. "
             "Configuralos para conectar la cuenta."
+        )
+    if any(
+        str(spotify.get(key) or "").strip() in PLACEHOLDER_CREDENTIALS
+        for key in ("client_id", "client_secret", "username")
+    ):
+        _fail(
+            "config.yml usa los valores de ejemplo (your_client_id / "
+            "your_client_secret). Completá la configuración de Spotify "
+            "desde la aplicación (botón «Conectar») y registra el redirect "
+            "URI http://127.0.0.1:8888/callback en developer.spotify.com "
+            "para conectar."
         )
     open_spotify_session(spotify, cache_file=cache_file)  # abre navegador y persiste cache
     print(f"{AUTH_OK_PREFIX} spotify")

@@ -53,6 +53,7 @@
       // Autenticación
       authStart: (service, options) => invoke("auth_start", { service, options }),
       authLogout: (service, options) => invoke("auth_logout", { service, options }),
+      spotifyConfigure: (creds) => invoke("spotify_configure", { creds }),
       onAuthLine: (cb) => onEvent(listen, "auth:line", cb),
 
       // YouTube: OAuth Desktop oficial (el renderer nunca recibe tokens)

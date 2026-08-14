@@ -1104,6 +1104,51 @@ button {
   .yt-oauth-card__button { width: 100%; }
 }
 
+/* ---------- Configuración de Spotify (modal de credenciales) ---------- */
+.spotify-setup__intro {
+  margin: 0 0 18px;
+  color: var(--text-dim);
+  font-size: 13px;
+  line-height: 1.55;
+}
+
+.spotify-setup__redirect {
+  margin: 10px 0 0;
+}
+
+.spotify-setup__redirect code {
+  display: inline-block;
+  padding: 6px 10px;
+  background: var(--bg-deep);
+  border: 1px solid var(--border-strong);
+  border-radius: var(--r);
+  color: var(--accent);
+  font-family: var(--font-mono);
+  font-size: 12px;
+}
+
+.spotify-setup__fields {
+  display: grid;
+  gap: 14px;
+  margin-top: 6px;
+}
+
+.spotify-setup__input {
+  width: 100%;
+  padding: 10px 12px;
+  background: var(--bg-deep);
+  border: 1px solid var(--border-strong);
+  border-radius: var(--r);
+  color: var(--text);
+  font-family: var(--font-mono);
+  font-size: 11.5px;
+  line-height: 1.5;
+  transition: border-color 0.2s var(--ease), box-shadow 0.2s var(--ease);
+}
+
+.spotify-setup__input:focus { outline: none; border-color: var(--accent); box-shadow: 0 0 0 3px var(--accent-dim); }
+.spotify-setup__input::placeholder { color: var(--text-faint); }
+
 /* ---------- Pantalla 3: sincronizar ---------- */
 .sync-stage {
   max-width: 560px;

@@ -241,6 +241,109 @@ $("ytSetupPanel").addEventListener("keydown", (event) => {
   trapTabFocus($("ytSetupPanel"), event);
 });
 
+/* ---------- Configuración de Spotify ----------
+   Se abre desde realAuth (render-connect) cuando faltan credenciales
+   reales (vacías o placeholders de ejemplo). Guarda vía
+   spotify_configure — el backend escribe la sección spotify: de
+   config.yml — y reanuda el flujo de conexión que la abrió. */
+let spotifySetupBusy = false;
+let spotifySetupOnSaved = null;
+
+function openSpotifySetupModal(onSaved) {
+  spotifySetupBusy = false;
+  spotifySetupOnSaved = onSaved || null;
+  const panel = $("spotifySetupPanel");
+  $("spotifyClientIdInput").value = "";
+  $("spotifyClientSecretInput").value = "";
+  $("spotifyUsernameInput").value = (envState && envState.spotifyUsername) || "";
+  $("btnSpotifySetupSave").disabled = true;
+  setSpotifySetupStatus("");
+  $("spotifySetupBackdrop").hidden = false;
+  panel.hidden = false;
+  panel.setAttribute("tabindex", "-1");
+  panel.focus();
+}
+
+function closeSpotifySetupModal() {
+  $("spotifySetupPanel").hidden = true;
+  $("spotifySetupBackdrop").hidden = true;
+  spotifySetupOnSaved = null;
+}
+
+function setSpotifySetupStatus(msg, kind) {
+  const st = $("spotifySetupStatus");
+  const wrap = $("spotifySetupStatusWrap");
+  st.textContent = msg;
+  wrap.hidden = !msg;
+  if (msg) wrap.dataset.kind = kind || "neutral";
+  else delete wrap.dataset.kind;
+}
+
+async function saveSpotifySetup() {
+  if (spotifySetupBusy) return;
+  const error = SpotifySetup.validateSpotifyCredentials({
+    clientId: $("spotifyClientIdInput").value,
+    clientSecret: $("spotifyClientSecretInput").value,
+    username: $("spotifyUsernameInput").value,
+  });
+  if (error) {
+    setSpotifySetupStatus(error, "error");
+    return;
+  }
+  spotifySetupBusy = true;
+  const btn = $("btnSpotifySetupSave");
+  btn.disabled = true;
+  setSpotifySetupStatus("Guardando configuración…", "busy");
+  let res;
+  try {
+    res = await adapter.spotifyConfigure({
+      client_id: $("spotifyClientIdInput").value.trim(),
+      client_secret: $("spotifyClientSecretInput").value.trim(),
+      username: $("spotifyUsernameInput").value.trim(),
+    });
+  } catch (err) {
+    res = { ok: false, error: (err && err.message) ? err.message : String(err) };
+  }
+  if (res.ok) {
+    try {
+      await refreshEnv();
+    } catch {
+      // El chequeo de entorno falló: realAuth vuelve a chequear al continuar.
+    }
+    applyEnvToConnect();
+    const onSaved = spotifySetupOnSaved;
+    closeSpotifySetupModal();
+    if (onSaved) onSaved();
+  } else {
+    setSpotifySetupStatus(res.error || "No se pudo guardar la configuración.", "error");
+    spotifySetupBusy = false;
+    btn.disabled = false;
+  }
+}
+
+$("btnSpotifySetupSave").addEventListener("click", saveSpotifySetup);
+$("btnSpotifySetupClose").addEventListener("click", closeSpotifySetupModal);
+$("spotifySetupBackdrop").addEventListener("click", closeSpotifySetupModal);
+$("btnSpotifySetupOpen").addEventListener("click", () => {
+  if (REAL) {
+    adapter.openExternal("https://developer.spotify.com/dashboard");
+  } else {
+    window.open("https://developer.spotify.com/dashboard", "_blank");
+  }
+});
+$("spotifySetupPanel").addEventListener("keydown", (event) => {
+  if (event.key === "Escape") {
+    closeSpotifySetupModal();
+    return;
+  }
+  trapTabFocus($("spotifySetupPanel"), event);
+});
+["spotifyClientIdInput", "spotifyClientSecretInput", "spotifyUsernameInput"].forEach((id) => {
+  $(id).addEventListener("input", (e) => {
+    $("btnSpotifySetupSave").disabled = !e.target.value.trim() || spotifySetupBusy;
+  });
+});
+
 /* ---------- Trampa de foco compartida ----------
    Tab cicla dentro del diálogo (a11y). Antes este bloque estaba
    duplicado verbatim en reviewPanel y ytSetupPanel. */

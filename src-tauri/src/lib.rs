@@ -7,6 +7,7 @@ pub mod oauth;
 pub mod parsers;
 pub mod python;
 pub mod spotify;
+pub mod spotify_config;
 pub mod store;
 pub mod sync;
 pub mod tidal;
@@ -73,7 +74,12 @@ fn build_state(app: &tauri::App) -> Result<AppState, Box<dyn std::error::Error>>
             let p = resource_dir.join("binaries").join(engine_name);
             p.is_file().then_some(p)
         });
-    let packaged = bundled_engine.is_some();
+    let packaged = bundled_engine.is_some() && !cfg!(debug_assertions);
+    // En builds de debug (npm run dev) el engine es SIEMPRE el .venv del
+    // proyecto: el sidecar que tauri copia a target/debug puede quedar
+    // viejo y secuestraría el modo dev con código embebido desactualizado
+    // (README: "in dev the shell uses the project .venv directly"). El
+    // sidecar solo aplica en release (instalador).
     let resources_dir = if resource_dir.is_dir() {
         resource_dir
     } else {
@@ -153,6 +159,7 @@ pub fn run() {
             commands::env_check,
             commands::auth_start,
             commands::auth_logout,
+            commands::spotify_configure,
             commands::ytmusic_oauth_start,
             commands::ytmusic_oauth_cancel,
             commands::ytmusic_setup,

@@ -17,7 +17,7 @@
 //! objeto `{ok: ...}`, nunca rechaza por un error de negocio).
 
 use std::collections::HashMap;
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::Arc;
 
@@ -115,6 +115,57 @@ pub struct NotFoundResult {
 pub struct AuthOptions {
     #[serde(default)]
     pub account: Option<String>,
+}
+
+// ---------------------------------------------------------------------------
+// spotify:configure — credenciales de Spotify escritas desde la UI
+// (el usuario nunca edita config.yml a mano).
+// ---------------------------------------------------------------------------
+
+#[tauri::command]
+pub async fn spotify_configure(
+    state: State<'_, AppState>,
+    creds: crate::spotify_config::SpotifyCredentials,
+) -> Result<SimpleResult, String> {
+    Ok(spotify_configure_inner(&state, creds).await)
+}
+
+async fn spotify_configure_inner(
+    state: &AppState,
+    creds: crate::spotify_config::SpotifyCredentials,
+) -> SimpleResult {
+    let path = &state.ctx.config_path;
+    let text = match std::fs::read_to_string(path) {
+        Ok(text) => text,
+        Err(e) => {
+            return SimpleResult {
+                ok: false,
+                error: Some(format!("No se pudo leer config.yml: {e}")),
+                detail: None,
+            }
+        }
+    };
+    match crate::spotify_config::apply_spotify_credentials(&text, &creds) {
+        Ok(updated) => {
+            if let Err(e) = std::fs::write(path, updated) {
+                return SimpleResult {
+                    ok: false,
+                    error: Some(format!("No se pudo guardar config.yml: {e}")),
+                    detail: None,
+                };
+            }
+            SimpleResult {
+                ok: true,
+                error: None,
+                detail: None,
+            }
+        }
+        Err(e) => SimpleResult {
+            ok: false,
+            error: Some(crate::spotify_config::credentials_error_message(&e)),
+            detail: None,
+        },
+    }
 }
 
 // ---------------------------------------------------------------------------
@@ -325,41 +376,11 @@ async fn auth_logout_inner(
             }
             // G3 fix: logout también debe borrar el headers_file resuelto
             // por config.yml (puede ser custom), no solo los dos fijos.
-            let mut yt_headers = ".ytmusic_headers.json".to_string();
-            if let Ok(text) = std::fs::read_to_string(&state.ctx.config_path) {
-                if let Ok(value) = serde_yaml::from_str::<serde_yaml::Value>(&text) {
-                    if let Some(raw) = value
-                        .get("ytmusic")
-                        .and_then(|v| v.get("headers_file"))
-                        .and_then(|v| v.as_str())
-                        .map(|s| s.trim().to_string())
-                        .filter(|s| !s.is_empty())
-                    {
-                        yt_headers = raw;
-                    }
-                }
-            }
-            files.push(".ytmusic_headers.json".to_string());
-            files.push("oauth.json".to_string());
-            // Contencion: el headers_file custom debe ser relativo al
-            // proyecto, sin traversal, y nunca config.yml ni archivos de
-            // sesión (evita borrar config.yml con un headers_file malo).
-            let base_name = yt_headers
-                .rsplit(['/', '\\'])
-                .next()
-                .unwrap_or(&yt_headers)
-                .to_lowercase()
-                .trim_end_matches(['.', ' '])
-                .to_string();
-            let is_safe_custom = base_name != ".ytmusic_headers.json"
-                && base_name != "oauth.json"
-                && !PathBuf::from(&yt_headers).is_absolute()
-                && !yt_headers.contains("..")
-                && base_name != "config.yml"
-                && !base_name.starts_with(".session");
-            if is_safe_custom {
-                files.push(yt_headers);
-            }
+            // Las rutas SIEMPRE se resuelven contra project_root (el engine
+            // escribe y env_check lee ahí, python.rs fija current_dir):
+            // resolverlas contra el cwd del proceso las haría invisibles en
+            // dev (cargo arranca desde src-tauri) y en el instalador.
+            files = ytmusic_logout_files(&state.ctx.project_root, &state.ctx.config_path);
         }
         _ => {
             return LogoutResult {
@@ -398,6 +419,57 @@ async fn auth_logout_inner(
         removed,
         warning: revoke_warning,
     }
+}
+
+/// Archivos de sesión de YouTube Music que el logout debe borrar, SIEMPRE
+/// resueltos contra `project_root`: el engine escribe los headers ahí
+/// (python.rs fija `current_dir = project_root`) y env_check los lee con
+/// `project_root.join(...)` (config.rs). Resolverlos contra el cwd del
+/// proceso los haría invisibles en dev (cargo arranca desde src-tauri) y
+/// en el instalador.
+///
+/// Incluye los dos fijos (`.ytmusic_headers.json`, `oauth.json`) y, si
+/// config.yml define un `headers_file` custom seguro, ese también.
+/// Contención: el custom debe ser relativo, sin traversal, y nunca
+/// config.yml ni archivos de sesión (evita borrar config.yml con un
+/// headers_file malo). Un custom absoluto no se borra (decisión
+/// intencional: no sabemos qué archivo es).
+fn ytmusic_logout_files(project_root: &Path, config_path: &Path) -> Vec<String> {
+    let mut files = vec![
+        project_root.join(".ytmusic_headers.json").display().to_string(),
+        project_root.join("oauth.json").display().to_string(),
+    ];
+    let mut yt_headers = ".ytmusic_headers.json".to_string();
+    if let Ok(text) = std::fs::read_to_string(config_path) {
+        if let Ok(value) = serde_yaml::from_str::<serde_yaml::Value>(&text) {
+            if let Some(raw) = value
+                .get("ytmusic")
+                .and_then(|v| v.get("headers_file"))
+                .and_then(|v| v.as_str())
+                .map(|s| s.trim().to_string())
+                .filter(|s| !s.is_empty())
+            {
+                yt_headers = raw;
+            }
+        }
+    }
+    let base_name = yt_headers
+        .rsplit(['/', '\\'])
+        .next()
+        .unwrap_or(&yt_headers)
+        .to_lowercase()
+        .trim_end_matches(['.', ' '])
+        .to_string();
+    let is_safe_custom = base_name != ".ytmusic_headers.json"
+        && base_name != "oauth.json"
+        && !PathBuf::from(&yt_headers).is_absolute()
+        && !yt_headers.contains("..")
+        && base_name != "config.yml"
+        && !base_name.starts_with(".session");
+    if is_safe_custom {
+        files.push(project_root.join(yt_headers).display().to_string());
+    }
+    files
 }
 
 fn busy_result() -> SimpleResult {
@@ -670,7 +742,7 @@ async fn ytmusic_setup_inner(app: AppHandle, state: &AppState, headers_raw: Stri
 }
 
 // ---------------------------------------------------------------------------
-// shell:openExternal (solo music.youtube.com)
+// shell:openExternal (solo music.youtube.com y developer.spotify.com)
 // ---------------------------------------------------------------------------
 
 #[tauri::command]
@@ -681,7 +753,11 @@ pub async fn open_external(
     let parsed = url::Url::parse(&url).ok();
     let allowed = parsed
         .as_ref()
-        .map(|u| u.scheme() == "https" && u.host_str() == Some("music.youtube.com"))
+        .map(|u| {
+            u.scheme() == "https"
+                && (u.host_str() == Some("music.youtube.com")
+                    || u.host_str() == Some("developer.spotify.com"))
+        })
         .unwrap_or(false);
     if !allowed {
         return Ok(OpenExternalResult { ok: false });
@@ -873,4 +949,84 @@ pub async fn list_tidal_playlists(
         error: None,
         items: Some(parse_playlist_ndjson(&lines)),
     })
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn write_config(dir: &std::path::Path, text: &str) -> std::path::PathBuf {
+        let config = dir.join("config.yml");
+        std::fs::write(&config, text).unwrap();
+        config
+    }
+
+    #[test]
+    fn ytmusic_logout_files_always_resolve_against_project_root() {
+        let dir = tempfile::tempdir().unwrap();
+        let config = write_config(dir.path(), "ytmusic:\n  headers_file: mi_headers.json\n");
+        let files = ytmusic_logout_files(dir.path(), &config);
+
+        let expected = [
+            dir.path().join(".ytmusic_headers.json"),
+            dir.path().join("oauth.json"),
+            dir.path().join("mi_headers.json"),
+        ];
+        for path in expected {
+            let rendered = path.display().to_string();
+            assert!(
+                files.iter().any(|f| f == &rendered),
+                "falta {rendered} en {files:?}"
+            );
+        }
+        // Ninguna ruta puede depender del cwd del proceso: todas absolutas.
+        for f in &files {
+            assert!(PathBuf::from(f).is_absolute(), "ruta relativa: {f}");
+        }
+    }
+
+    #[test]
+    fn ytmusic_logout_defaults_when_no_config_or_no_headers_file() {
+        let dir = tempfile::tempdir().unwrap();
+        // Sin config.yml: solo los dos fijos, contra project_root.
+        let files = ytmusic_logout_files(dir.path(), &dir.path().join("config.yml"));
+        assert_eq!(files.len(), 2);
+        assert!(files.iter().all(|f| PathBuf::from(f).is_absolute()));
+
+        // Con headers_file pero sin sección ytmusic: mismos dos fijos.
+        let config = write_config(dir.path(), "tidal:\n  quality: hifi\n");
+        let files = ytmusic_logout_files(dir.path(), &config);
+        assert_eq!(files.len(), 2);
+    }
+
+    #[test]
+    fn ytmusic_logout_rejects_unsafe_custom_headers() {
+        // Traversal, absoluto, config.yml y archivos de sesión nunca se borran.
+        let unsafe_names = [
+            "../config.yml",
+            "config.yml",
+            ".session.yml",
+            ".session_source.yml",
+            "a/../../b.json",
+        ];
+        for bad in unsafe_names {
+            let dir = tempfile::tempdir().unwrap();
+            let config = write_config(
+                dir.path(),
+                &format!("ytmusic:\n  headers_file: {bad}\n"),
+            );
+            let files = ytmusic_logout_files(dir.path(), &config);
+            assert_eq!(
+                files.len(),
+                2,
+                "headers_file {bad:?} no debe agregarse: {files:?}"
+            );
+        }
+
+        // Absoluto (ventana de Windows): se respeta la contención.
+        let dir = tempfile::tempdir().unwrap();
+        let config = write_config(dir.path(), "ytmusic:\n  headers_file: C:/x/h.json\n");
+        let files = ytmusic_logout_files(dir.path(), &config);
+        assert_eq!(files.len(), 2, "ruta absoluta no debe borrarse: {files:?}");
+    }
 }
