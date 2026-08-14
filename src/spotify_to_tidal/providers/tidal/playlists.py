@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import asyncio
 import math
+import sys
 from typing import List, Mapping
 
 import tidalapi
@@ -79,7 +80,7 @@ async def get_all_playlists(
     user: tidalapi.User, chunk_size: int = 10
 ) -> List[tidalapi.Playlist]:
     """Return every playlist of a Tidal user."""
-    print("Loading playlists from Tidal user")
+    print("Loading playlists from Tidal user", file=sys.stderr)
     params = {"limit": chunk_size}
     return await _get_all_chunks(
         f"users/{user.id}/playlists",
@@ -93,7 +94,7 @@ async def get_all_playlist_tracks(
     playlist: tidalapi.Playlist, chunk_size: int = 20
 ) -> List[tidalapi.Track]:
     """Return every track of a Tidal playlist."""
-    print(f"Loading tracks from Tidal playlist '{playlist.name}'")
+    print(f"Loading tracks from Tidal playlist '{playlist.name}'", file=sys.stderr)
     params = {"limit": chunk_size}
     return await _get_all_chunks(
         f"{playlist._base_url % playlist.id}/tracks",

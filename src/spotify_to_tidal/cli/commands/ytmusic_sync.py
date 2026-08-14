@@ -6,9 +6,11 @@ import logging
 import sys
 import time
 
+from ...config.settings import YtmusicTuning
 from ...providers.tidal import open_tidal_session
 from ...providers.ytmusic import LIKED_SONGS_ID, open_ytmusic_session
 from ...infrastructure.adaptive_request_governor import AdaptiveRequestGovernor
+from ...services.tidal_destination import emit_progress
 from ...services.ytmusic_sync_service import (
     analyze_ytmusic_against_tidal,
     sync_ytmusic_to_tidal_wrapper,
@@ -17,20 +19,13 @@ from ..formatters import emit_summary, format_analyze_stats, format_sync_stats
 
 __all__ = ["run_analyze_or_sync"]
 
-
-def _emit_progress(done: int, total: int, *_extra) -> None:
-    """Stream one ``PROGRESS <done> <total> 0`` line to stderr (flush).
-
-    The desktop app (Electron) consumes these lines to render live progress;
-    stderr + flush keeps them flowing even when stdout is block-buffered.
-    """
-    # El \r inicial pisa la barra tqdm que puede estar a mitad de linea en
-    # el mismo flujo (tqdm no termina con \n): asi la linea PROGRESS queda
-    # limpia para el parser de la app (el pump de Electron toma el tail
-    # posterior al ultimo \r) y no se fusiona con la barra.
-    print(f"\rPROGRESS {done} {total} 0", file=sys.stderr, flush=True)
-
 log = logging.getLogger(__name__)
+
+
+def _progress(done: int, total: int, *_extra) -> None:
+    """Adapter from the service's ``(done, total, record)`` callback to the
+    shared ``PROGRESS`` emitter (the record is only for the UI preview)."""
+    emit_progress(done, total, 0)
 
 
 def _resolve_playlist_id(args) -> str:
@@ -57,7 +52,7 @@ def _run_ytmusic_sync(ctx) -> None:
 
     start = time.monotonic()
 
-    print("Opening YouTube Music session")
+    print("Opening YouTube Music session", file=sys.stderr)
     try:
         yt = open_ytmusic_session(
             ctx.ytmusic_headers,
@@ -68,18 +63,19 @@ def _run_ytmusic_sync(ctx) -> None:
     except Exception as e:  # noqa: BLE001
         sys.exit(str(e))
 
+    tuning = YtmusicTuning.from_config(ctx.config)
     request_governor = AdaptiveRequestGovernor(
-        max_concurrency=ctx.config.ytmusic_tidal_max_concurrency,
-        rate_limit=ctx.config.ytmusic_tidal_rate_limit,
+        max_concurrency=tuning.max_concurrency,
+        rate_limit=tuning.rate_limit,
     )
     print(
         "Tidal request guard: "
-        f"{ctx.config.ytmusic_tidal_max_concurrency} concurrent, "
-        f"{ctx.config.ytmusic_tidal_rate_limit:g} req/s"
+        f"{tuning.max_concurrency} concurrent, {tuning.rate_limit:g} req/s",
+        file=sys.stderr,
     )
 
     try:
-        print("Opening Tidal session")
+        print("Opening Tidal session", file=sys.stderr)
         tidal = open_tidal_session(request_governor=request_governor)
         if not request_governor.call(tidal.check_login):
             sys.exit("Could not connect to Tidal")
@@ -91,10 +87,10 @@ def _run_ytmusic_sync(ctx) -> None:
         if args.ytmusic_analyze or (args.ytmusic_dry and not args.ytmusic_sync):
             _, _, stats = analyze_ytmusic_against_tidal(
                 yt, tidal, playlist_id, output_dir=output_dir,
-                progress_callback=_emit_progress,
+                progress_callback=_progress,
                 request_governor=request_governor,
             )
-            print("\n" + format_analyze_stats(stats))
+            print("\n" + format_analyze_stats(stats), file=sys.stderr)
         else:
             # Full sync (analyze + create + add)
             _, _, stats, target = sync_ytmusic_to_tidal_wrapper(
@@ -103,19 +99,20 @@ def _run_ytmusic_sync(ctx) -> None:
                 playlist_id,
                 target_playlist_name=target_name,
                 output_dir=output_dir,
-                progress_callback=_emit_progress,
+                progress_callback=_progress,
                 request_governor=request_governor,
             )
-            print("\n" + format_sync_stats(target.name, stats))
+            print("\n" + format_sync_stats(target.name, stats), file=sys.stderr)
             if output_dir:
-                print(f"Exports written to: {output_dir}")
+                print(f"Exports written to: {output_dir}", file=sys.stderr)
     finally:
         guard_stats = request_governor.snapshot()
         print(
             "Tidal request summary: "
             f"{guard_stats['requests']} requests, "
             f"{guard_stats['rate_limited']} rate limits, "
-            f"final {guard_stats['current_rate']:g} req/s"
+            f"final {guard_stats['current_rate']:g} req/s",
+            file=sys.stderr,
         )
     emit_summary(
         stats,

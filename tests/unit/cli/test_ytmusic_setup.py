@@ -22,12 +22,20 @@ from spotify_to_tidal.config import AppConfig, load_config, save_config
 
 def _make_ctx(config_path, client_id=None, client_secret=None):
     """Mirror cli/app.py ``_build_context``: ctx.config is the config loaded
-    from ``args.config`` when the file exists (else an empty AppConfig)."""
-    config = (
-        load_config(config_path)
-        if config_path and os.path.exists(config_path)
-        else AppConfig()
-    )
+    from ``args.config`` when the file exists (else an empty AppConfig).
+
+    A broken file now fails fast in ``load_config`` (the app exits before
+    dispatch); these tests exercise ``run_oauth``'s own re-read guard, so
+    the ctx is built with an empty snapshot as if dispatch had succeeded.
+    """
+    try:
+        config = (
+            load_config(config_path)
+            if config_path and os.path.exists(config_path)
+            else AppConfig()
+        )
+    except ValueError:
+        config = AppConfig()
     return SimpleNamespace(
         args=SimpleNamespace(config=config_path),
         config=config,

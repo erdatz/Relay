@@ -1,8 +1,9 @@
 """Tests for the Spotify sync command (``run_spotify_sync``).
 
-T-09: the command emits exactly one ``SUMMARY <json>`` line on stderr
+T-09: the command emits exactly one NDJSON ``summary`` event on stdout
 with the stats aggregated from the service wrappers (REQ-102 — the UI
-kills the "—" / zero-stats display bug by consuming this line).
+kills the "—" / zero-stats display bug by consuming this event; the shell
+re-emits it as the legacy ``SUMMARY`` line for the renderer).
 """
 
 from __future__ import annotations
@@ -16,9 +17,13 @@ from spotify_to_tidal.cli.commands.spotify_sync import run_spotify_sync
 
 
 def _summary_lines(capsys) -> list[dict]:
-    err = capsys.readouterr().err
-    lines = [l for l in err.splitlines() if l.startswith("SUMMARY ")]
-    return [json.loads(l[len("SUMMARY "):]) for l in lines]
+    """Every NDJSON ``summary`` event captured on stdout."""
+    out = capsys.readouterr().out
+    return [
+        json.loads(l)
+        for l in out.splitlines()
+        if l.startswith('{"type": "summary"')
+    ]
 
 
 def _make_ctx(
@@ -211,9 +216,9 @@ def test_run_spotify_sync_emits_summary_error_on_failure(mocker, capsys):
     with pytest.raises(SystemExit) as exc:
         run_spotify_sync(ctx)
     assert exc.value.code == 1
-    err = capsys.readouterr().err
-    assert "SUMMARY" in err
-    assert '"status": "error"' in err
+    out = capsys.readouterr().out
+    assert '"type": "summary"' in out
+    assert '"status": "error"' in out
 
 
 def test_run_spotify_sync_emits_summary_error_on_sysexit(mocker, capsys):
@@ -229,9 +234,9 @@ def test_run_spotify_sync_emits_summary_error_on_sysexit(mocker, capsys):
 
     with _pytest.raises(SystemExit):
         run_spotify_sync(ctx)
-    err = capsys.readouterr().err
-    assert "SUMMARY" in err
-    assert '"status": "error"' in err
+    out = capsys.readouterr().out
+    assert '"type": "summary"' in out
+    assert '"status": "error"' in out
 # --- --spotify-playlists mode (F1b) ------------------------------------------
 def test_spotify_playlists_mode_syncs_each_id(mocker, capsys):
     """--spotify-playlists resolves each id and syncs the pairs, no favorites."""

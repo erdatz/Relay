@@ -31,8 +31,8 @@ def test_clear_tidal_playlist_aborts_when_deletes_never_shrink(mocker, capsys):
     )
     mocker.patch.object(playlist, "_reparse", return_value=True)
     clear_tidal_playlist(playlist, chunk_size=20)
-    out = capsys.readouterr().out
-    assert "aborting clear" in out
+    err = capsys.readouterr().err
+    assert "aborting clear" in err
 
 
 def test_add_multiple_tracks_retries_chunk_before_individual(mocker):

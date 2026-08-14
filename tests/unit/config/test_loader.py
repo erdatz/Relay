@@ -2,21 +2,43 @@
 
 from pathlib import Path
 
+import pytest
 import yaml
 
 from spotify_to_tidal.config import AppConfig, load_config, save_config
 
 
 def test_load_config_missing_file_returns_empty(tmp_path: Path):
+    """First-run / setup flows legitimately start with no config.yml."""
     cfg = load_config(tmp_path / "does_not_exist.yml")
     assert cfg.data == {}
     assert cfg.spotify == {}
 
 
-def test_load_config_invalid_yaml_returns_empty(tmp_path: Path):
+def test_load_config_invalid_yaml_fails_fast(tmp_path: Path):
+    """A broken config file must never be silently ignored: load_config
+    raises a clear ValueError instead of yielding an empty config."""
     bad = tmp_path / "bad.yml"
     bad.write_text("::: not yaml :::", encoding="utf-8")
-    cfg = load_config(bad)
+    with pytest.raises(ValueError, match="not valid YAML"):
+        load_config(bad)
+
+
+def test_load_config_non_mapping_fails_fast(tmp_path: Path):
+    """A YAML file that parses but is not a mapping (e.g. a list) is also
+    a broken config: clear ValueError, no silent empty config."""
+    bad = tmp_path / "list.yml"
+    bad.write_text("- a\n- b\n", encoding="utf-8")
+    with pytest.raises(ValueError, match="not a YAML mapping"):
+        load_config(bad)
+
+
+def test_load_config_empty_file_is_empty_config(tmp_path: Path):
+    """An empty / comments-only file is a valid empty config (the setup
+    flows write into it afterwards)."""
+    empty = tmp_path / "empty.yml"
+    empty.write_text("# nothing yet\n", encoding="utf-8")
+    cfg = load_config(empty)
     assert cfg.data == {}
 
 
@@ -91,26 +113,3 @@ def test_set_ytmusic_merge_and_save_roundtrip(tmp_path):
     assert loaded.ytmusic_client_secret() == "csec"
     assert loaded.spotify == {"client_id": "sp"}
     assert loaded.max_concurrency == 7
-
-
-def test_ytmusic_tidal_limits_have_safe_defaults_and_specific_overrides():
-    inherited = AppConfig({"max_concurrency": 10, "rate_limit": 10})
-    assert inherited.ytmusic_tidal_max_concurrency == 4
-    assert inherited.ytmusic_tidal_rate_limit == 4.0
-
-    conservative = AppConfig({"max_concurrency": 2, "rate_limit": 3})
-    assert conservative.ytmusic_tidal_max_concurrency == 2
-    assert conservative.ytmusic_tidal_rate_limit == 3.0
-
-    specific = AppConfig(
-        {
-            "max_concurrency": 10,
-            "rate_limit": 10,
-            "ytmusic": {
-                "tidal_max_concurrency": 3,
-                "tidal_rate_limit": 5.5,
-            },
-        }
-    )
-    assert specific.ytmusic_tidal_max_concurrency == 3
-    assert specific.ytmusic_tidal_rate_limit == 5.5

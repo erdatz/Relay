@@ -5,14 +5,14 @@ from __future__ import annotations
 import asyncio
 import logging
 
-import tidalapi
-
+from ..domain.models import SyncResult
 from ..providers.tidal import (
     add_multiple_tracks_to_playlist,
     get_all_favorites,
     get_all_playlists,
     get_all_playlist_tracks,
 )
+from .protocols import TidalSession
 
 __all__ = [
     "tidal_favorites_to_playlist",
@@ -23,8 +23,8 @@ log = logging.getLogger(__name__)
 
 
 async def tidal_favorites_to_playlist(
-    tidal_session: tidalapi.Session, playlist_name: str
-) -> dict:
+    tidal_session: TidalSession, playlist_name: str
+) -> SyncResult:
     """Copy every Tidal favorite into a shareable playlist (creates or updates it).
 
     Returns a ``{"total", "matched", "not_found"}`` stats dict so the
@@ -81,6 +81,6 @@ async def tidal_favorites_to_playlist(
 
 
 def tidal_favorites_to_playlist_wrapper(
-    tidal_session: tidalapi.Session, playlist_name: str
-) -> dict:
+    tidal_session: TidalSession, playlist_name: str
+) -> SyncResult:
     return asyncio.run(tidal_favorites_to_playlist(tidal_session, playlist_name))

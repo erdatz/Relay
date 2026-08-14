@@ -34,7 +34,11 @@ def _fail(message: str) -> NoReturn:
 
 def auth_spotify() -> None:
     """Open a Spotify session via spotipy and print the AUTH_OK contract."""
-    config = load_config()
+    try:
+        config = load_config()
+    except ValueError as e:
+        # Config rota: fail-fast con mensaje claro (no traceback).
+        _fail(f"ERROR: {e}")
     spotify = config.spotify
     if not spotify.get("client_id") or not spotify.get("client_secret"):
         _fail(

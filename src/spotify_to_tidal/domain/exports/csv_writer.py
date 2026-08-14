@@ -7,6 +7,7 @@ from pathlib import Path
 from typing import Iterable
 
 from ._filename import safe_filename, timestamp
+from ..models import TrackRecord
 
 __all__ = ["write_match_csv", "FIELDNAMES"]
 
@@ -28,7 +29,7 @@ FIELDNAMES = [
 ]
 
 
-def _row_from_matched(m: dict) -> dict:
+def _row_from_matched(m: TrackRecord) -> dict:
     return {
         "status": "matched",
         "yt_id": m.get("yt_id", "") or m.get("source_id", ""),
@@ -50,7 +51,7 @@ def _row_from_matched(m: dict) -> dict:
     }
 
 
-def _row_from_not_found(n: dict) -> dict:
+def _row_from_not_found(n: TrackRecord) -> dict:
     return {
         "status": "not_found",
         "yt_id": n.get("yt_id", "") or n.get("source_id", ""),
@@ -73,8 +74,8 @@ def _row_from_not_found(n: dict) -> dict:
 
 
 def write_match_csv(
-    matched: Iterable[dict],
-    not_found: Iterable[dict],
+    matched: Iterable[TrackRecord],
+    not_found: Iterable[TrackRecord],
     playlist_name: str,
     output_dir: str,
 ) -> str:

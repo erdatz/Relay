@@ -66,6 +66,10 @@
       openExternal: (url) => invoke("open_external", { url }),
 
       // Sincronización
+      // Contrato shell↔engine (fase 3): el motor emite NDJSON por stdout
+      // (progress/summary) y texto humano a stderr; commands.rs parsea los
+      // eventos y reemite a la UI el contrato legacy que el renderer conoce
+      // (PROGRESS <m> <t> <n> / SUMMARY <json>) — este adapter solo reenvía.
       syncStart: (req) => invoke("sync_start", { req }),
       syncCancel: () => invoke("sync_cancel"),
       onSyncLine: (cb) => onEvent(listen, "sync:line", cb),

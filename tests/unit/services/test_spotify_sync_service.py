@@ -1,5 +1,6 @@
 """Tests for the Spotify → Tidal sync service helpers."""
 
+import json
 from types import SimpleNamespace
 
 from spotify_to_tidal.infrastructure.cache import TrackMatchCache
@@ -279,9 +280,12 @@ def test_sync_playlists_wrapper_emits_progress_per_playlist(mocker, capsys):
     )
 
     progress = [
-        l.rsplit("\r", 1)[-1]
-        for l in capsys.readouterr().err.splitlines()
-        if "PROGRESS " in l
+        f"PROGRESS {e['matched']} {e['total']} {e['not_found']}"
+        for e in (
+            json.loads(l)
+            for l in capsys.readouterr().out.splitlines()
+            if l.startswith('{"type": "progress"')
+        )
     ]
     assert progress == ["PROGRESS 8 10 2"]
 
@@ -312,9 +316,12 @@ def test_sync_playlists_wrapper_emits_progress_accumulated(mocker, capsys):
     )
 
     progress = [
-        l.rsplit("\r", 1)[-1]
-        for l in capsys.readouterr().err.splitlines()
-        if "PROGRESS " in l
+        f"PROGRESS {e['matched']} {e['total']} {e['not_found']}"
+        for e in (
+            json.loads(l)
+            for l in capsys.readouterr().out.splitlines()
+            if l.startswith('{"type": "progress"')
+        )
     ]
     assert sorted(progress) == sorted(
         ["PROGRESS 8 15 2", "PROGRESS 13 15 2"]
@@ -333,6 +340,7 @@ def test_search_new_tracks_streams_progress_with_callback(mocker, capsys, tmp_pa
         TrackMatchCache,
     )
     from spotify_to_tidal.services import spotify_sync_service as svc
+    from spotify_to_tidal.services import tidal_destination as destination
 
     async def _found(*args, **kwargs):
         return _SN(id=999)
@@ -351,14 +359,17 @@ def test_search_new_tracks_streams_progress_with_callback(mocker, capsys, tmp_pa
     asyncio.run(
         svc.search_new_tracks_on_tidal(
             None, tracks, "pl", config, tc, fc,
-            progress_cb=lambda done, total: svc._emit_progress(done, total, 0),
+            progress_cb=lambda done, total: destination.emit_progress(done, total, 0),
         )
     )
 
     progress = [
-        l.rsplit("\r", 1)[-1]
-        for l in capsys.readouterr().err.splitlines()
-        if "PROGRESS " in l
+        f"PROGRESS {e['matched']} {e['total']} {e['not_found']}"
+        for e in (
+            json.loads(l)
+            for l in capsys.readouterr().out.splitlines()
+            if l.startswith('{"type": "progress"')
+        )
     ]
     assert progress == ["PROGRESS 5 12 0", "PROGRESS 10 12 0", "PROGRESS 12 12 0"]
 
@@ -386,8 +397,11 @@ def test_sync_favorites_add_loop_emits_progress_every_10(mocker, capsys):
     )
 
     progress = [
-        l.rsplit("\r", 1)[-1]
-        for l in capsys.readouterr().err.splitlines()
-        if "PROGRESS " in l
+        f"PROGRESS {e['matched']} {e['total']} {e['not_found']}"
+        for e in (
+            json.loads(l)
+            for l in capsys.readouterr().out.splitlines()
+            if l.startswith('{"type": "progress"')
+        )
     ]
     assert progress == ["PROGRESS 10 12 0", "PROGRESS 12 12 0"]

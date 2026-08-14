@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import asyncio
 import math
+import sys
 from typing import Any, Callable, List
 
 import spotipy
@@ -77,7 +78,7 @@ async def fetch_playlist_tracks(
     spotify: spotipy.Spotify, spotify_playlist: dict
 ) -> List[dict]:
     """Return every track of a Spotify playlist."""
-    print(f"Loading tracks from Spotify playlist '{spotify_playlist['name']}'")
+    print(f"Loading tracks from Spotify playlist '{spotify_playlist['name']}'", file=sys.stderr)
     pid = spotify_playlist["id"]
     return await _page_through(
         lambda offset: spotify.playlist_tracks(playlist_id=pid, offset=offset)
@@ -98,7 +99,7 @@ async def fetch_user_playlists(
 ) -> List[dict]:
     """Return all playlists owned by the current user, minus excluded ids."""
     excluded_ids = excluded_ids or set()
-    print("Loading Spotify playlists")
+    print("Loading Spotify playlists", file=sys.stderr)
     items = await _page_through(
         lambda offset: spotify.current_user_playlists(offset=offset),
         extract=lambda item: item,

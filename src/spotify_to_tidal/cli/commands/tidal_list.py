@@ -1,12 +1,11 @@
 """``--tidal-list-playlists`` command (list the playlists of one Tidal account).
 
 Opens a single Tidal session from its session file (``--tidal-session-file``)
-and prints every copyable source of that account to stdout, one line per
-item, in the same shape as ``--ytmusic-list`` — the contract the Electron
-``PLAYLIST_RE`` parser consumes (design D7):
+and emits every copyable source of that account as NDJSON on stdout, one
+event per line — the shell parses it in ``commands.rs`` (design D7):
 
-* the favorites pseudo-playlist first: ``  ★ favorites <count> tracks Mis favoritos``
-* then every user playlist: ``   <id> <count> tracks <name>``
+* the favorites pseudo-playlist first: ``{"type": "favorites", ...}``
+* then every user playlist: ``{"type": "playlist", ...}``
 
 Fails fast (exit 1) when the session file is missing — the same wording as
 ``--tidal-copy-playlist`` — and exits non-zero with a stderr message when the
@@ -19,6 +18,7 @@ import asyncio
 import os
 import sys
 
+from ...infrastructure import ndjson
 from ...infrastructure.session_paths import resolve_session_path
 from ...providers.tidal import (
     get_all_favorites,
@@ -68,9 +68,11 @@ def run_list(ctx) -> None:
         )
         sys.exit(str(e))
 
-    print(f"  ★ favorites {len(favorites)} tracks {FAVORITES_LABEL}")
+    ndjson.emit(
+        {"type": "favorites", "count": len(favorites), "name": FAVORITES_LABEL}
+    )
     for pl in playlists:
         # num_tracks < 0 or None means "unknown" in the Tidal API; print 0
         # instead (a bare > 0 would raise TypeError on None).
         count = max(pl.num_tracks or 0, 0)
-        print(f"   {pl.id} {count} tracks {pl.name}")
+        ndjson.emit({"type": "playlist", "id": pl.id, "count": count, "name": pl.name})

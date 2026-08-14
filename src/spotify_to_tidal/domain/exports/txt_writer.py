@@ -14,12 +14,13 @@ from pathlib import Path
 from typing import Iterable
 
 from ._filename import safe_filename, timestamp
+from ..models import TrackRecord
 
 __all__ = ["write_not_found_txt", "write_simple_not_found_log"]
 
 
 def write_not_found_txt(
-    not_found: Iterable[dict],
+    not_found: Iterable[TrackRecord],
     playlist_name: str,
     output_dir: str,
 ) -> str:

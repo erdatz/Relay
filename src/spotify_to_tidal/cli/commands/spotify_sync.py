@@ -8,6 +8,7 @@ import time
 
 from ...providers.spotify import open_spotify_session
 from ...providers.tidal import get_tidal_playlists_by_name, open_tidal_session
+from ...domain.models import SyncResult
 from ...services import spotify_sync_service as _svc
 from ..formatters import emit_summary
 
@@ -18,7 +19,7 @@ log = logging.getLogger(__name__)
 _STATS_KEYS = ("total", "matched", "not_found")
 
 
-def _add_stats(acc: dict, part: dict | None) -> None:
+def _add_stats(acc: SyncResult, part: SyncResult | None) -> None:
     """Accumulate a wrapper stats dict into ``acc`` (additive, D2)."""
     if not part:
         return
@@ -45,7 +46,7 @@ def _run_spotify_sync(ctx) -> None:
         sys.exit("Could not connect to Tidal")
 
     start = time.monotonic()
-    stats = {"total": 0, "matched": 0, "not_found": 0}
+    stats: SyncResult = {"total": 0, "matched": 0, "not_found": 0}
     # El flag tri-state: explicito (True/False) o el default del config.
     default_favorites = args.sync_favorites is None and config.sync_favorites_default
     sync_favorites = False

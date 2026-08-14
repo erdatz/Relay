@@ -191,7 +191,13 @@ def main() -> None:
     parser = _build_parser()
     args = parser.parse_args()
 
-    ctx = _build_context(args)
+    try:
+        ctx = _build_context(args)
+    except ValueError as e:
+        # Config rota (YAML inválido / no-mapping): fail-fast con mensaje
+        # claro en vez de seguir con una config vacía silenciosa.
+        print(f"ERROR: {e}", file=sys.stderr)
+        sys.exit(1)
 
     # --- YouTube Music setup commands (no Spotify needed) -------------------
     if args.ytmusic_oauth:

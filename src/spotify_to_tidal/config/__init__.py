@@ -16,6 +16,7 @@ from .schema import (
     SyncSettings,
     YtmusicSettings,
 )
+from .settings import YtmusicTuning
 
 __all__ = [
     "DEFAULT_CONFIG_PATH",
@@ -24,6 +25,7 @@ __all__ = [
     "SpotifySettings",
     "SyncSettings",
     "YtmusicSettings",
+    "YtmusicTuning",
     "load_config",
     "save_config",
 ]

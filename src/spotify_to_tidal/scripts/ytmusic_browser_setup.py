@@ -61,7 +61,18 @@ def _persist_config_pointer(config_path: str, headers_out_basename: str) -> int:
     Returns 0 when there was nothing to do or the write succeeded, 1 after
     printing a clear error to stderr.
     """
-    config = load_config(config_path)
+    try:
+        config = load_config(config_path)
+    except ValueError as e:
+        # Config rota (fail-fast de load_config): el headers file ya está
+        # guardado en ese punto, así que el mensaje lo dice y devuelve 1.
+        print(
+            f"ERROR: headers saved to {headers_out_basename}, but {e}; "
+            "fix it manually and re-run the setup to persist the ytmusic "
+            "block.",
+            file=sys.stderr,
+        )
+        return 1
     if config.ytmusic_headers_file() == headers_out_basename:
         return 0
 
@@ -215,7 +226,8 @@ def run_setup(headers_in: str, headers_out: str, config_path: str) -> int:
     print("AUTH_OK ytmusic")
     print(
         f"YouTube Music headers saved to {headers_out} and verified. "
-        "You can now sync your playlists."
+        "You can now sync your playlists.",
+        file=sys.stderr,
     )
     return 0
 

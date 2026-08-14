@@ -114,9 +114,13 @@ def _make_ctx(playlist_name="Mi colección"):
 
 
 def _summary_lines(capsys) -> list[dict]:
-    err = capsys.readouterr().err
-    lines = [l for l in err.splitlines() if l.startswith("SUMMARY ")]
-    return [json.loads(l[len("SUMMARY "):]) for l in lines]
+    """Every NDJSON ``summary`` event captured on stdout."""
+    out = capsys.readouterr().out
+    return [
+        json.loads(l)
+        for l in out.splitlines()
+        if l.startswith('{"type": "summary"')
+    ]
 
 
 def test_cli_emits_summary(mocker, capsys):

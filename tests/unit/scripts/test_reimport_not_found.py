@@ -172,15 +172,22 @@ def mocks(mocker, tmp_path: Path):
     return handles
 
 
+def _summary_stats(capsys) -> dict:
+    """The last NDJSON ``summary`` event captured on stdout."""
+    events = [
+        json.loads(l)
+        for l in capsys.readouterr().out.splitlines()
+        if l.startswith('{"type": "summary"')
+    ]
+    return events[-1]
+
+
 def test_async_main_reimports_matches_and_emits_summary(mocks, tmp_path: Path, capsys) -> None:
     code = asyncio.run(_async_main(_args(tmp_path)))
 
     assert code == 0
     # One match recovered, one unresolved.
-    err = capsys.readouterr().err
-    assert "SUMMARY " in err
-    payload = err.strip().split("SUMMARY ", 1)[1]
-    stats = json.loads(payload)
+    stats = _summary_stats(capsys)
     assert stats["total"] == 2
     assert stats["matched"] == 1
     assert stats["not_found"] == 1
@@ -208,8 +215,8 @@ def test_async_main_respects_custom_playlist_target(mocks, tmp_path: Path, capsy
     asyncio.run(_async_main(_args(tmp_path, playlist=["My Recovery"])))
 
     assert mocks["tidal_session"].user.created == ["My Recovery"]
-    err = capsys.readouterr().err
-    assert "SUMMARY " in err
+    out = capsys.readouterr().out
+    assert '"type": "summary"' in out
 
 
 def test_async_main_uses_existing_playlist_when_found(
@@ -233,6 +240,6 @@ def test_async_main_uses_existing_playlist_when_found(
     # Already-present match is skipped: nothing to add.
     assert mocks["tidal_session"].user.created == []
     add_mock.assert_not_called()
-    stats = json.loads(capsys.readouterr().err.strip().split("SUMMARY ", 1)[1])
+    stats = _summary_stats(capsys)
     assert stats["matched"] == 1
     assert stats["not_found"] == 1

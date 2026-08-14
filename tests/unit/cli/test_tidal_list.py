@@ -1,13 +1,14 @@
 """Tests for the ``--tidal-list-playlists`` command.
 
 The command lists the favorites pseudo-playlist first and then every user
-playlist, one line per playlist, in the format the Electron ``PLAYLIST_RE``
-parses (same shape as ``--ytmusic-list``). It fails fast on a missing
-session file and exits non-zero on login/listing errors.
+playlist, one NDJSON event per line on stdout (``type=favorites`` then
+``type=playlist``). It fails fast on a missing session file and exits
+non-zero on login/listing errors.
 """
 
 from __future__ import annotations
 
+import json
 from types import SimpleNamespace
 
 import pytest
@@ -44,7 +45,7 @@ async def _playlists(*_args, **_kwargs):
 
 
 def test_run_list_happy_path(mocker, capsys, monkeypatch, tmp_path):
-    """Favorites line first, then every playlist, in PLAYLIST_RE format."""
+    """Favorites event first, then every playlist, as NDJSON."""
     monkeypatch.chdir(tmp_path)
     (tmp_path / ".session_source.yml").write_text("session: ok")
     session = _fake_session(mocker)
@@ -64,13 +65,15 @@ def test_run_list_happy_path(mocker, capsys, monkeypatch, tmp_path):
     run_list(_make_ctx())
 
     out = capsys.readouterr().out
-    assert out.splitlines() == [
-        "  ★ favorites 3 tracks Mis favoritos",
-        "   abc-123 42 tracks Chill",
-        "   def-456 7 tracks Gym",
+    events = [json.loads(l) for l in out.splitlines()]
+    assert events == [
+        {"type": "favorites", "count": 3, "name": "Mis favoritos"},
+        {"type": "playlist", "id": "abc-123", "count": 42, "name": "Chill"},
+        {"type": "playlist", "id": "def-456", "count": 7, "name": "Gym"},
     ]
-    # The listing must not emit a SUMMARY line (it is a listing, not a copy).
-    assert not any(l.startswith("SUMMARY ") for l in capsys.readouterr().err.splitlines())
+    # The listing must not emit a SUMMARY event (it is a listing, not a copy).
+    assert '"type": "summary"' not in out
+    assert '"type": "summary"' not in capsys.readouterr().err
 
 
 def test_run_list_guards_negative_num_tracks(mocker, capsys, monkeypatch, tmp_path):
@@ -101,9 +104,10 @@ def test_run_list_guards_negative_num_tracks(mocker, capsys, monkeypatch, tmp_pa
     run_list(_make_ctx())
 
     out = capsys.readouterr().out
-    assert out.splitlines() == [
-        "  ★ favorites 0 tracks Mis favoritos",
-        "   neg-1 0 tracks Odd",
+    events = [json.loads(l) for l in out.splitlines()]
+    assert events == [
+        {"type": "favorites", "count": 0, "name": "Mis favoritos"},
+        {"type": "playlist", "id": "neg-1", "count": 0, "name": "Odd"},
     ]
 
 
@@ -135,9 +139,10 @@ def test_run_list_guards_negative_num_tracks(mocker, capsys, monkeypatch, tmp_pa
         run_list(_make_ctx())
 
         out = capsys.readouterr().out
-        assert out.splitlines() == [
-            "  ★ favorites 0 tracks Mis favoritos",
-            "   none-1 0 tracks Odd",
+        events = [json.loads(l) for l in out.splitlines()]
+        assert events == [
+            {"type": "favorites", "count": 0, "name": "Mis favoritos"},
+            {"type": "playlist", "id": "none-1", "count": 0, "name": "Odd"},
         ]
 
 
@@ -200,5 +205,5 @@ def test_provider_error_prints_stderr_and_exits_nonzero(
 
     assert exc_info.value.code != 0
     assert "Tidal API exploded" in str(exc_info.value.code)
-    # Summary-style error follows the tidal_copy convention on stderr.
-    assert '"status": "error"' in capsys.readouterr().err
+    # Summary-style error follows the tidal_copy convention on stdout.
+    assert '"status": "error"' in capsys.readouterr().out

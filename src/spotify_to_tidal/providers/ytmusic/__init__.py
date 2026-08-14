@@ -15,11 +15,12 @@ from .playlists import (
     yt_artist_names,
     yt_duration_ms,
 )
-from .search import SearchStats, search_tidal_candidates
+from .search import SearchStats, TIDAL_NETWORK_ERRORS, search_tidal_candidates
 
 __all__ = [
     "LIKED_SONGS_ID",
     "SearchStats",
+    "TIDAL_NETWORK_ERRORS",
     "clean_ytmusic_headers_file",
     "get_liked_songs_count",
     "get_playlist_metadata",

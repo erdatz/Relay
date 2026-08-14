@@ -1,12 +1,13 @@
 """Tests for the ``--spotify-list`` command (st route source picker).
 
-Covers the PLAYLIST_RE contract the Electron parser consumes: one line
-per playlist, ``  <id> <count> tracks <name>``, favorites excluded ids
-respected, and a SUMMARY-free listing (it is a listing, not a sync).
+Covers the NDJSON contract the shell parses (one ``playlist`` event per
+line on stdout), favorites excluded ids respected, and a SUMMARY-free
+listing (it is a listing, not a sync).
 """
 
 from __future__ import annotations
 
+import json
 from types import SimpleNamespace
 
 import pytest
@@ -26,7 +27,7 @@ def _fake_playlist(pid: str, name: str, total: int) -> dict:
     return {"id": pid, "name": name, "owner": {"id": "me"}, "tracks": {"total": total}}
 
 
-def test_run_list_prints_playlists_in_parser_shape(mocker, capsys):
+def test_run_list_emits_playlist_events(mocker, capsys):
     session = mocker.Mock()
     mocker.patch(
         "spotify_to_tidal.cli.commands.spotify_list.open_spotify_session",
@@ -47,12 +48,14 @@ def test_run_list_prints_playlists_in_parser_shape(mocker, capsys):
     run_list(_make_ctx())
 
     out = capsys.readouterr().out
-    assert out.splitlines() == [
-        "  sp-a 84 tracks Chill",
-        "  sp-b 57 tracks Gym",
+    events = [json.loads(l) for l in out.splitlines()]
+    assert events == [
+        {"type": "playlist", "id": "sp-a", "count": 84, "name": "Chill"},
+        {"type": "playlist", "id": "sp-b", "count": 57, "name": "Gym"},
     ]
     # Un listado no emite SUMMARY (es un listing, no un sync).
-    assert not any(l.startswith("SUMMARY ") for l in capsys.readouterr().err.splitlines())
+    assert '"type": "summary"' not in out
+    assert '"type": "summary"' not in capsys.readouterr().err
 
 
 def test_run_list_missing_spotify_config_exits(mocker, capsys):

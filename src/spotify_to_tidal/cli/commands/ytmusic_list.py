@@ -1,9 +1,14 @@
-"""``--ytmusic-list`` command (no Tidal required)."""
+"""``--ytmusic-list`` command (no Tidal required).
+
+Emits one NDJSON ``playlist`` event per line on stdout (the shell parses
+it in ``commands.rs``); human text goes to stderr.
+"""
 
 from __future__ import annotations
 
 import sys
 
+from ...infrastructure import ndjson
 from ...providers.ytmusic import get_user_playlists, open_ytmusic_session
 
 __all__ = ["run_list"]
@@ -21,5 +26,12 @@ def run_list(ctx) -> None:
         sys.exit(str(e))
 
     for pl in get_user_playlists(yt):
-        marker = "★" if pl["is_liked"] else " "
-        print(f"  {marker} {pl['id']:<30s}  {pl['count']:>5d} tracks  {pl['name']}")
+        ndjson.emit(
+            {
+                "type": "playlist",
+                "id": pl["id"],
+                "count": pl["count"],
+                "name": pl["name"],
+                "liked": bool(pl["is_liked"]),
+            }
+        )

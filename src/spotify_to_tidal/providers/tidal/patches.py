@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import sys
 import time
 from typing import TYPE_CHECKING, List
 
@@ -68,7 +69,8 @@ def clear_tidal_playlist(
     if not safe_reparse(playlist):
         print(
             "Warning: could not reparse Tidal playlist before clearing, "
-            "skipping clear."
+            "skipping clear.",
+            file=sys.stderr,
         )
         return
 
@@ -89,7 +91,8 @@ def clear_tidal_playlist(
             if not safe_reparse(playlist):
                 print(
                     "Warning: could not reparse playlist after deletion, "
-                    "aborting clear."
+                    "aborting clear.",
+                    file=sys.stderr,
                 )
                 break
             progress.update(len(indices))
@@ -100,7 +103,8 @@ def clear_tidal_playlist(
                 if stale_rounds >= 3:
                     print(
                         "Warning: Tidal playlist did not shrink after 3 "
-                        "attempts, aborting clear to avoid an infinite loop."
+                        "attempts, aborting clear to avoid an infinite loop.",
+                        file=sys.stderr,
                     )
                     break
 
@@ -212,7 +216,8 @@ def add_multiple_tracks_to_playlist(
                         time.sleep(1)
                 else:
                     print(
-                        f"Skipping track that Tidal refused to add: {track_id}"
+                        f"Skipping track that Tidal refused to add: {track_id}",
+                        file=sys.stderr,
                     )
                     not_found += 1
                     failed_ids.append(track_id)

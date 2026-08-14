@@ -1,8 +1,12 @@
 //! Proceso del motor Python (port de `runPython`/`killChild` de
 //! `electron/main.js`): spawn, pump de líneas stdout+stderr con el
-//! manejo de `\r` de tqdm, contrato `SUMMARY <json>` (design D2) y
-//! cancelación con kill del árbol de procesos (taskkill /T en Windows,
-//! kill del grupo en POSIX).
+//! manejo de `\r` de tqdm y cancelación con kill del árbol de procesos
+//! (taskkill /T en Windows, kill del grupo en POSIX).
+//!
+//! Contrato shell↔engine (fase 3): el motor emite NDJSON por stdout
+//! (`{"type": "progress"|"summary"|"playlist"|"favorites", ...}`) y texto
+//! humano a stderr; ``commands.rs`` parsea los eventos y reemite a la UI
+//! el contrato legacy (``SUMMARY <json>`` / ``PROGRESS m t n``, design D2).
 
 use std::collections::HashMap;
 use std::io::{BufReader, Read};

@@ -8,6 +8,8 @@ that actually performs the copy.
 
 from __future__ import annotations
 
+import json
+
 import pytest
 
 from spotify_to_tidal.services.tidal_copy_service import (
@@ -34,9 +36,15 @@ class _Track:
 
 
 def _patch_provider_helpers(mocker):
-    """Neutralise provider I/O helpers the service imports."""
+    """Neutralise provider I/O helpers the service imports.
+
+    ``get_all_playlist_tracks`` is used in two places: the source playlist
+    loads here (``tidal_copy_service``) and the destination loads in the
+    shared module (``services.tidal_destination``), so both are patched.
+    """
     mocker.patch("spotify_to_tidal.services.tidal_copy_service.get_all_playlists")
     mocker.patch("spotify_to_tidal.services.tidal_copy_service.get_all_playlist_tracks")
+    mocker.patch("spotify_to_tidal.services.tidal_destination.get_all_playlist_tracks")
     mocker.patch("spotify_to_tidal.services.tidal_copy_service.tqdm", side_effect=lambda *a, **k: a[0])
     mocker.patch("spotify_to_tidal.providers.tidal.patches.safe_reparse")
     mocker.patch("spotify_to_tidal.providers.tidal.patches.tqdm", side_effect=lambda *a, **k: a[0])
@@ -189,7 +197,7 @@ def test_no_new_tracks_returns_zero_stats(mocker):
         return_value=[existing_playlist],
     )
     mocker.patch(
-        "spotify_to_tidal.services.tidal_copy_service.get_all_playlist_tracks",
+        "spotify_to_tidal.services.tidal_destination.get_all_playlist_tracks",
         return_value=_track_ids(60),
     )
 
@@ -218,7 +226,11 @@ def test_playlist_copy_skips_tracks_already_in_destination(mocker):
     )
     mocker.patch(
         "spotify_to_tidal.services.tidal_copy_service.get_all_playlist_tracks",
-        side_effect=[_track_ids(2000), _track_ids(1500)],
+        return_value=_track_ids(2000),
+    )
+    mocker.patch(
+        "spotify_to_tidal.services.tidal_destination.get_all_playlist_tracks",
+        return_value=_track_ids(1500),
     )
 
     stats = copy_tidal_playlist_between_accounts_wrapper(
@@ -319,9 +331,12 @@ def test_favorites_copy_emits_progress_lines(mocker, capsys):
     )
 
     progress = [
-        l
-        for l in capsys.readouterr().err.splitlines()
-        if l.startswith("PROGRESS ")
+        f"PROGRESS {e['matched']} {e['total']} {e['not_found']}"
+        for e in (
+            json.loads(l)
+            for l in capsys.readouterr().out.splitlines()
+            if l.startswith('{"type": "progress"')
+        )
     ]
     assert progress == ["PROGRESS 20 25 0", "PROGRESS 25 25 0"]
 
@@ -342,9 +357,12 @@ def test_favorites_target_emits_progress_lines(mocker, capsys):
     )
 
     progress = [
-        l
-        for l in capsys.readouterr().err.splitlines()
-        if l.startswith("PROGRESS ")
+        f"PROGRESS {e['matched']} {e['total']} {e['not_found']}"
+        for e in (
+            json.loads(l)
+            for l in capsys.readouterr().out.splitlines()
+            if l.startswith('{"type": "progress"')
+        )
     ]
     assert progress == ["PROGRESS 10 22 0", "PROGRESS 20 22 0", "PROGRESS 22 22 0"]
 
@@ -365,7 +383,7 @@ def test_skipped_tracks_are_announced_on_stderr(mocker, capsys):
         return_value=[existing_playlist],
     )
     mocker.patch(
-        "spotify_to_tidal.services.tidal_copy_service.get_all_playlist_tracks",
+        "spotify_to_tidal.services.tidal_destination.get_all_playlist_tracks",
         return_value=_track_ids(60),
     )
 

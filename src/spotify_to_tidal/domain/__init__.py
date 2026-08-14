@@ -6,7 +6,7 @@ and zero network access.
 
 Sub-packages:
 
-* :mod:`.models` — provider-agnostic entities (Track, Playlist, MatchResult)
+* :mod:`.models` — provider-agnostic typed contracts (SyncResult, TrackRecord, PlaylistRef)
 * :mod:`.matching` — text normalisation + Spotify↔Tidal and YT↔Tidal scoring
 * :mod:`.exports` — CSV + TXT writers
 """

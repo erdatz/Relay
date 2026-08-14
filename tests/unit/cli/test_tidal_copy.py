@@ -48,10 +48,13 @@ def _session_files(tmp_path) -> tuple[str, str]:
 
 
 def _summary_lines(capsys) -> list[dict]:
-    """Parse every SUMMARY line captured on stderr."""
-    err = capsys.readouterr().err
-    lines = [l for l in err.splitlines() if l.startswith("SUMMARY ")]
-    return [json.loads(l[len("SUMMARY "):]) for l in lines]
+    """Parse every NDJSON ``summary`` event captured on stdout."""
+    out = capsys.readouterr().out
+    return [
+        json.loads(l)
+        for l in out.splitlines()
+        if l.startswith('{"type": "summary"')
+    ]
 
 
 # --- SCN-001: two-account copy happy path -----------------------------------
@@ -203,9 +206,10 @@ def test_missing_target_session_file_fails_fast(mocker, capsys, monkeypatch, tmp
         )
 
     assert exc_info.value.code == 1
-    err = capsys.readouterr().err
-    assert "target.yml" in err
-    assert '"status": "error"' in err
+    captured = capsys.readouterr()
+    assert "target.yml" in captured.err
+    assert '"type": "summary"' in captured.out
+    assert '"status": "error"' in captured.out
     open_mock.assert_not_called()  # fail-fast before any session/OAuth work
 
 
@@ -226,9 +230,10 @@ def test_missing_source_session_file_fails_fast(mocker, capsys, monkeypatch, tmp
         )
 
     assert exc_info.value.code == 1
-    err = capsys.readouterr().err
-    assert "source.yml" in err
-    assert '"status": "error"' in err
+    captured = capsys.readouterr()
+    assert "source.yml" in captured.err
+    assert '"type": "summary"' in captured.out
+    assert '"status": "error"' in captured.out
     open_mock.assert_not_called()
 
 

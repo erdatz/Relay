@@ -13,16 +13,21 @@ from types import SimpleNamespace
 import pytest
 
 from spotify_to_tidal.cli.commands.ytmusic_sync import run_analyze_or_sync
+from spotify_to_tidal.config import AppConfig
 from spotify_to_tidal.providers.ytmusic import LIKED_SONGS_ID
 
 
 def _summary_lines(capsys) -> list[dict]:
-    return _summary_lines_from(capsys.readouterr().err)
+    return _summary_lines_from(capsys.readouterr().out)
 
 
-def _summary_lines_from(err: str) -> list[dict]:
-    lines = [l for l in err.splitlines() if l.startswith("SUMMARY ")]
-    return [json.loads(l[len("SUMMARY "):]) for l in lines]
+def _summary_lines_from(text: str) -> list[dict]:
+    """Every NDJSON ``summary`` event in a captured stdout text."""
+    return [
+        json.loads(l)
+        for l in text.splitlines()
+        if l.startswith('{"type": "summary"')
+    ]
 
 
 def _make_ctx(
@@ -47,10 +52,7 @@ def _make_ctx(
         ytmusic_user=None,
         ytmusic_client_id=None,
         ytmusic_client_secret=None,
-        config=config or SimpleNamespace(
-            ytmusic_tidal_max_concurrency=4,
-            ytmusic_tidal_rate_limit=4.0,
-        ),
+        config=config if config is not None else AppConfig({}),
     )
 
 
@@ -87,8 +89,8 @@ def test_sync_job_emits_per_playlist_summary(mocker, capsys):
 
     assert sync_mock.call_args.args[2] == "PL123"
     captured = capsys.readouterr()
-    assert "Synced to Tidal playlist 'Dest Playlist'" in captured.out  # legacy kept
-    summaries = _summary_lines_from(captured.err)
+    assert "Synced to Tidal playlist 'Dest Playlist'" in captured.err  # legacy kept
+    summaries = _summary_lines_from(captured.out)
     assert len(summaries) == 1
     assert summaries[0]["status"] == "ok"
     assert summaries[0]["matched"] == 48
@@ -122,9 +124,12 @@ def test_sync_job_streams_progress_lines(mocker, capsys):
     run_analyze_or_sync(_make_ctx(sync="PL123"))
 
     progress = [
-        l
-        for l in capsys.readouterr().err.splitlines()
-        if l.startswith("PROGRESS ")
+        f"PROGRESS {e['matched']} {e['total']} {e['not_found']}"
+        for e in (
+            json.loads(l)
+            for l in capsys.readouterr().out.splitlines()
+            if l.startswith('{"type": "progress"')
+        )
     ]
     assert progress == ["PROGRESS 3 10 0", "PROGRESS 10 10 0"]
 
@@ -169,18 +174,22 @@ def test_sync_job_builds_one_governor_from_ytmusic_tuning(mocker, capsys):
         ),
     )
     _patch_env(mocker)
-    config = SimpleNamespace(
-        ytmusic_tidal_max_concurrency=3,
-        ytmusic_tidal_rate_limit=5.5,
+    config = AppConfig(
+        {
+            "ytmusic": {
+                "tidal_max_concurrency": 3,
+                "tidal_rate_limit": 5.5,
+            },
+        }
     )
 
     run_analyze_or_sync(_make_ctx(sync="PL123", config=config))
 
     governor_cls.assert_called_once_with(max_concurrency=3, rate_limit=5.5)
     assert sync_mock.call_args.kwargs["request_governor"] is governor
-    output = capsys.readouterr().out
-    assert "Tidal request guard: 3 concurrent, 5.5 req/s" in output
-    assert "Tidal request summary: 25 requests, 2 rate limits, final 2.5 req/s" in output
+    err = capsys.readouterr().err
+    assert "Tidal request guard: 3 concurrent, 5.5 req/s" in err
+    assert "Tidal request summary: 25 requests, 2 rate limits, final 2.5 req/s" in err
 
 
 def test_failed_job_still_prints_request_guard_summary(mocker, capsys):
@@ -205,7 +214,7 @@ def test_failed_job_still_prints_request_guard_summary(mocker, capsys):
 
     assert (
         "Tidal request summary: 9 requests, 3 rate limits, final 1 req/s"
-        in capsys.readouterr().out
+        in capsys.readouterr().err
     )
 
 
@@ -333,6 +342,7 @@ def test_dry_run_with_sync_is_rejected(mocker, capsys):
     with _pytest.raises(SystemExit):
         run_analyze_or_sync(ctx)
     open_mock.assert_not_called()
-    err = capsys.readouterr().err
-    assert "cannot be combined" in err
-    assert '"status": "error"' in err
+    captured = capsys.readouterr()
+    assert "cannot be combined" in captured.err
+    assert '"type": "summary"' in captured.out
+    assert '"status": "error"' in captured.out

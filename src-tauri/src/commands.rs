@@ -1,6 +1,15 @@
-//! Los 14 comandos IPC del shell (port de los handlers de
-//! `electron/main.js`): mismo contrato de datos y mismos mensajes de
-//! error que el preload expuso vía `window.relay`.
+//! Fachada IPC del shell (port de los handlers de `electron/main.js`):
+//! mismo contrato de datos y mismos mensajes de error que el preload
+//! expuso vía `window.relay`.
+//!
+//! División por responsabilidad (fase 5):
+//!
+//! * `commands` (este módulo) — la fachada IPC: `AppState`, structs de
+//!   resultado y los comandos `#[tauri::command]` que no son sync.
+//! * `sync` — la gestión de procesos de sync: rutas de jobs (st/yt/tt),
+//!   el bucle de corrida con el pump del engine y el guard de proceso único.
+//! * `parsers` — los parsers del contrato NDJSON shell↔engine
+//!   (progress/summary/playlists).
 //!
 //! Nota Tauri v2: los comandos async con referencias en los inputs deben
 //! devolver `Result`. El wrapper externo siempre devuelve `Ok(payload)`
@@ -10,8 +19,7 @@
 use std::collections::HashMap;
 use std::path::PathBuf;
 use std::sync::atomic::{AtomicBool, Ordering};
-use std::sync::{Arc, Mutex};
-use std::time::Instant;
+use std::sync::Arc;
 
 use serde::{Deserialize, Serialize};
 use tauri::{AppHandle, Emitter, State};
@@ -19,9 +27,15 @@ use tokio::sync::watch;
 
 use crate::config::{self, EnvContext, EnvSnapshot};
 use crate::oauth::{GoogleOAuth, OAuthError};
+use crate::parsers::{list_failure, parse_playlist_ndjson, ListResult};
 use crate::python::{ChildHandle, Runner};
-use crate::store::{GoogleToken, SecureStore};
+use crate::store::SecureStore;
+use crate::sync::{process_busy, youtube_process_env};
 use crate::tidal;
+
+// La fachada re-exporta los comandos de sync (el register_handler de
+// lib.rs los referencia como commands::sync_start / commands::sync_cancel).
+pub use crate::sync::{sync_cancel, sync_start, SyncExitPayload, SyncOptions, SyncRequest};
 
 pub struct AppState {
     pub ctx: EnvContext,
@@ -45,28 +59,6 @@ pub struct SimpleResult {
     pub error: Option<String>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub detail: Option<String>,
-}
-
-#[derive(Serialize)]
-pub struct PlaylistItem {
-    pub id: String,
-    pub count: u32,
-    pub name: String,
-    #[serde(skip_serializing_if = "Option::is_none")]
-    pub liked: Option<bool>,
-    // camelCase: mismo contrato que la salida del snapshot (tidal.rs) y
-    // que los items del DemoAdapter (isFavorites).
-    #[serde(rename = "isFavorites", skip_serializing_if = "Option::is_none")]
-    pub is_favorites: Option<bool>,
-}
-
-#[derive(Serialize)]
-pub struct ListResult {
-    pub ok: bool,
-    #[serde(skip_serializing_if = "Option::is_none")]
-    pub error: Option<String>,
-    #[serde(skip_serializing_if = "Option::is_none")]
-    pub items: Option<Vec<PlaylistItem>>,
 }
 
 #[derive(Serialize)]
@@ -102,24 +94,6 @@ pub struct OpenExternalResult {
 }
 
 #[derive(Serialize)]
-pub struct SyncResult {
-    pub ok: bool,
-    #[serde(skip_serializing_if = "Option::is_none")]
-    pub error: Option<String>,
-}
-
-#[derive(Serialize, Clone)]
-pub struct SyncExitPayload {
-    pub ok: bool,
-    pub code: i32,
-    #[serde(skip_serializing_if = "Option::is_none")]
-    pub error: Option<String>,
-    #[serde(skip_serializing_if = "Option::is_none")]
-    pub summary: Option<serde_json::Value>,
-    pub elapsed: u64,
-}
-
-#[derive(Serialize)]
 pub struct ExportResult {
     pub ok: bool,
     #[serde(skip_serializing_if = "Option::is_none")]
@@ -143,110 +117,9 @@ pub struct AuthOptions {
     pub account: Option<String>,
 }
 
-#[derive(Deserialize)]
-// camelCase: el contrato histórico del renderer (app.js de Electron y
-// SyncRequest.buildSyncOptions) envía playlistIds/playlistName/targetName.
-#[serde(rename_all = "camelCase")]
-pub struct SyncOptions {
-    #[serde(default)]
-    pub mode: Option<String>,
-    #[serde(default)]
-    pub playlist_ids: Option<Vec<String>>,
-    #[serde(default)]
-    pub uri: Option<String>,
-    #[serde(default)]
-    pub playlist_name: Option<String>,
-    #[serde(default)]
-    pub playlists: Option<Vec<String>>,
-    #[serde(default)]
-    pub target_name: Option<String>,
-    #[serde(default)]
-    pub source: Option<String>,
-}
-
-#[derive(Deserialize)]
-pub struct SyncRequest {
-    pub route: String,
-    pub options: SyncOptions,
-}
-
-// ---------------------------------------------------------------------------
-// Guard de proceso único
-// ---------------------------------------------------------------------------
-
-/// Mismo guard que main.js: un solo proceso activo a la vez, salvo la
-/// cadena de listados de Tidal (dos cuentas en paralelo, encoladas).
-fn process_busy(state: &AppState) -> bool {
-    let busy = state
-        .active_child
-        .try_lock()
-        .map(|g| g.is_some())
-        .unwrap_or(true);
-    busy && !state.list_running.load(Ordering::SeqCst)
-}
-
-fn busy_result() -> SimpleResult {
-    SimpleResult {
-        ok: false,
-        error: Some("Ya hay un proceso en curso".to_string()),
-        detail: None,
-    }
-}
-
 // ---------------------------------------------------------------------------
 // env:check
 // ---------------------------------------------------------------------------
-
-/// Token oficial de YouTube, refrescándolo si hace falta (port de
-/// `getOfficialYouTubeToken`). Devuelve `Ok(None)` si no hay sesión.
-async fn get_official_youtube_token(state: &AppState) -> Result<Option<GoogleToken>, String> {
-    let token = match state.store.load() {
-        Ok(Some(token)) => token,
-        Ok(None) => return Ok(None),
-        Err(e) => return Err(e),
-    };
-    let now = std::time::SystemTime::now()
-        .duration_since(std::time::UNIX_EPOCH)
-        .map(|d| d.as_millis() as u64)
-        .unwrap_or(0);
-    if !token.access_token.is_empty() && token.expires_at > now + 2 * 60 * 1000 {
-        return Ok(Some(token));
-    }
-    let Some(refresh_token) = token.refresh_token.clone() else {
-        return Err("La sesión de Google venció. Vuelve a conectar tu cuenta.".to_string());
-    };
-    let client = config::google_oauth_config(&state.ctx.project_root, &state.ctx.resources_dir).ok_or_else(|| {
-        "Esta versión de Relay no incluye la configuración OAuth de Google.".to_string()
-    })?;
-    let refreshed = state
-        .oauth
-        .refresh_access_token(&client, &refresh_token, now)
-        .await
-        .map_err(|e| format!("No pudimos renovar la sesión de Google: {}", e.message()))?;
-    let next = GoogleToken {
-        access_token: refreshed.access_token,
-        refresh_token: Some(refreshed.refresh_token.unwrap_or(refresh_token)),
-        expires_at: refreshed.expires_at,
-        token_type: refreshed.token_type,
-        scope: refreshed.scope,
-        id_token: refreshed.id_token,
-        provider: token.provider,
-        account_label: token.account_label,
-    };
-    state.store.save(&next).map_err(|e| e.to_string())?;
-    Ok(Some(next))
-}
-
-async fn youtube_process_env(state: &AppState) -> Result<HashMap<String, String>, String> {
-    if !state.store.exists() {
-        return Ok(HashMap::new());
-    }
-    let token = get_official_youtube_token(state).await?;
-    Ok(token
-        .filter(|t| !t.access_token.is_empty())
-        .map(|t| HashMap::from([("RELAY_YOUTUBE_ACCESS_TOKEN".to_string(), t.access_token)]))
-        .unwrap_or_default())
-}
 
 /// La lógica de `env:check` (la usan el comando y el modo smoke QA).
 pub async fn env_snapshot_for_state(state: &AppState) -> EnvSnapshot {
@@ -266,7 +139,7 @@ pub async fn env_snapshot_for_state(state: &AppState) -> EnvSnapshot {
     );
 
     if snapshot.ytmusic_mode.as_deref() == Some("official") {
-        match get_official_youtube_token(state).await {
+        match crate::sync::get_official_youtube_token(state).await {
             Ok(_) => {}
             Err(message) => {
                 snapshot.ytmusic_ok = false;
@@ -331,7 +204,7 @@ async fn auth_start_inner(
         }
     };
 
-    let last_slot: Arc<Mutex<Option<String>>> = Arc::new(Mutex::new(None));
+    let last_slot: Arc<std::sync::Mutex<Option<String>>> = Arc::new(std::sync::Mutex::new(None));
     let on_line = {
         let app = app.clone();
         let slot = last_slot.clone();
@@ -517,6 +390,14 @@ async fn auth_logout_inner(
         error: None,
         removed,
         warning: revoke_warning,
+    }
+}
+
+fn busy_result() -> SimpleResult {
+    SimpleResult {
+        ok: false,
+        error: Some("Ya hay un proceso en curso".to_string()),
+        detail: None,
     }
 }
 
@@ -724,8 +605,8 @@ async fn ytmusic_setup_inner(app: AppHandle, state: &AppState, headers_raw: Stri
         };
     }
 
-    let auth_ok = Arc::new(AtomicBool::new(false));
-    let last_slot: Arc<Mutex<Option<String>>> = Arc::new(Mutex::new(None));
+    let auth_ok = Arc::new(std::sync::atomic::AtomicBool::new(false));
+    let last_slot: Arc<std::sync::Mutex<Option<String>>> = Arc::new(std::sync::Mutex::new(None));
     let on_line = {
         let app = app.clone();
         let auth_ok = auth_ok.clone();
@@ -806,275 +687,6 @@ pub async fn open_external(
 }
 
 // ---------------------------------------------------------------------------
-// sync:start / sync:cancel
-// ---------------------------------------------------------------------------
-
-fn parse_summary_line(line: &str) -> Option<serde_json::Value> {
-    let rest = line.strip_prefix("SUMMARY ")?;
-    serde_json::from_str(rest).ok()
-}
-
-#[tauri::command]
-pub async fn sync_start(
-    app: AppHandle,
-    state: State<'_, AppState>,
-    req: SyncRequest,
-) -> Result<SyncResult, String> {
-    Ok(sync_start_inner(app, &state, req).await)
-}
-
-async fn sync_start_inner(app: AppHandle, state: &AppState, req: SyncRequest) -> SyncResult {
-    if process_busy(state) {
-        return SyncResult {
-            ok: false,
-            error: Some("Ya hay un proceso en curso".to_string()),
-        };
-    }
-    let options = req.options;
-    let mut jobs: Vec<(String, Vec<String>)> = Vec::new();
-
-    match req.route.as_str() {
-        "st" => {
-            let mode = options.mode.as_deref().unwrap_or("");
-            if mode == "reimport" {
-                // F1a: reimport de "songs not found".
-                let Some(not_found_file) = config::latest_not_found(&state.ctx.project_root) else {
-                    return SyncResult {
-                        ok: false,
-                        error: Some("No hay archivo de canciones no encontradas".to_string()),
-                    };
-                };
-                let mut args = vec!["--input".to_string(), not_found_file.display().to_string()];
-                if let Some(name) = options.playlist_name.as_deref().map(str::trim) {
-                    if !name.is_empty() {
-                        args.push("--playlist".to_string());
-                        args.push(name.to_string());
-                    }
-                }
-                jobs.push(("spotify_to_tidal.scripts.reimport_not_found".to_string(), args));
-            } else if mode == "playlists" {
-                // F1b: N playlists específicas por id.
-                let ids = options.playlist_ids.unwrap_or_default();
-                if ids.is_empty() {
-                    return SyncResult {
-                        ok: false,
-                        error: Some("Lista de playlists inválida".to_string()),
-                    };
-                }
-                let mut args = vec!["--spotify-playlists".to_string()];
-                args.extend(ids);
-                jobs.push(("spotify_to_tidal".to_string(), args));
-            } else if mode == "uri" {
-                let uri = options.uri.clone().unwrap_or_default();
-                if uri.is_empty() {
-                    return SyncResult {
-                        ok: false,
-                        error: Some("Falta la URI a sincronizar".to_string()),
-                    };
-                }
-                jobs.push((
-                    "spotify_to_tidal".to_string(),
-                    vec!["--uri".to_string(), uri],
-                ));
-            } else if mode == "favorites" {
-                jobs.push((
-                    "spotify_to_tidal".to_string(),
-                    vec!["--sync-favorites".to_string()],
-                ));
-            } else if mode.is_empty() || mode == "all" {
-                // Sin modo o "all" (Todo): la biblioteca entera, default del CLI.
-                jobs.push(("spotify_to_tidal".to_string(), Vec::new()));
-            } else {
-                // Fail closed: un modo desconocido no dispara el sync completo.
-                return SyncResult {
-                    ok: false,
-                    error: Some(format!("Modo de sincronización desconocido: {mode}")),
-                };
-            }
-        }
-        "yt" => {
-            let playlists = options.playlists.clone().unwrap_or_default();
-            if playlists.is_empty() {
-                return SyncResult {
-                    ok: false,
-                    error: Some("Lista de playlists inválida".to_string()),
-                };
-            }
-            let analyze = options.mode.as_deref() == Some("analyze");
-            let flag = if analyze {
-                "--ytmusic-analyze"
-            } else {
-                "--ytmusic-sync"
-            };
-            let mut target_args: Vec<String> = Vec::new();
-            if let Some(name) = options.target_name.as_deref().map(str::trim) {
-                if !name.is_empty() {
-                    target_args.push("--ytmusic-target-name".to_string());
-                    target_args.push(name.to_string());
-                }
-            }
-            for id in playlists {
-                if id.is_empty() {
-                    continue;
-                }
-                if id == "LM" && !analyze {
-                    let mut args = vec!["--ytmusic-liked".to_string()];
-                    args.extend(target_args.clone());
-                    jobs.push(("spotify_to_tidal".to_string(), args));
-                } else {
-                    let mut args = vec![flag.to_string(), id];
-                    args.extend(target_args.clone());
-                    jobs.push(("spotify_to_tidal".to_string(), args));
-                }
-            }
-        }
-        "tt" => {
-            if options.mode.as_deref() == Some("favorites-export") {
-                // F2b: favoritos → playlist compartible (.session.yml).
-                let name = options.playlist_name.clone().unwrap_or_default();
-                let name = name.trim().to_string();
-                if name.is_empty() {
-                    return SyncResult {
-                        ok: false,
-                        error: Some("Falta el nombre de la playlist".to_string()),
-                    };
-                }
-                jobs.push((
-                    "spotify_to_tidal".to_string(),
-                    vec!["--tidal-favorites-to-playlist".to_string(), name],
-                ));
-            } else {
-                // REQ-106/D7: copia ENTRE DOS CUENTAS.
-                let source = options
-                    .source
-                    .clone()
-                    .unwrap_or_else(|| tidal::FAVORITES_SENTINEL.to_string());
-                let args = tidal::build_tidal_copy_args(&source, options.target_name.as_deref());
-                jobs.push(("spotify_to_tidal".to_string(), args));
-            }
-        }
-        _ => {
-            return SyncResult {
-                ok: false,
-                error: Some("Ruta desconocida".to_string()),
-            };
-        }
-    }
-
-    if jobs.is_empty() {
-        return SyncResult {
-            ok: false,
-            error: Some("No hay nada que sincronizar".to_string()),
-        };
-    }
-
-    let started_at = Instant::now();
-    let elapsed_seconds = || started_at.elapsed().as_secs();
-    let mut last_summary: Option<serde_json::Value> = None;
-
-    for (i, (module, args)) in jobs.iter().enumerate() {
-        if jobs.len() > 1 {
-            let _ = app.emit("sync:line", format!("[{}/{}]", i + 1, jobs.len()));
-        }
-        let extra_env = if req.route == "yt" {
-            // A batch can run for hours. Refresh between playlists instead of
-            // reusing the access token captured before the first job.
-            match youtube_process_env(state).await {
-                Ok(env) => env,
-                Err(message) => {
-                    let payload = SyncExitPayload {
-                        ok: false,
-                        code: -1,
-                        error: Some(message.clone()),
-                        summary: last_summary.clone(),
-                        elapsed: elapsed_seconds(),
-                    };
-                    let _ = app.emit("sync:exit", &payload);
-                    return SyncResult {
-                        ok: false,
-                        error: Some(message),
-                    };
-                }
-            }
-        } else {
-            HashMap::new()
-        };
-
-        let summary_slot: Arc<Mutex<Option<serde_json::Value>>> = Arc::new(Mutex::new(None));
-        let on_line = {
-            let app = app.clone();
-            let slot = summary_slot.clone();
-            Arc::new(move |line: String| {
-                if let Some(summary) = parse_summary_line(&line) {
-                    *slot.lock().unwrap() = Some(summary);
-                }
-                let _ = app.emit("sync:line", &line);
-            })
-        };
-        let args = state.runner.module_args(module, args);
-        let result = state
-            .runner
-            .run(&args, &extra_env, 0, &state.active_child, on_line)
-            .await;
-        // El último SUMMARY del job alimenta el payload de sync:exit.
-        if let Some(summary) = summary_slot.lock().unwrap().take() {
-            last_summary = Some(summary);
-        }
-
-        if !result.ok {
-            let payload = SyncExitPayload {
-                ok: false,
-                code: result.code,
-                error: Some(
-                    result.error.unwrap_or_else(|| {
-                        format!("El proceso terminó con código {}", result.code)
-                    }),
-                ),
-                summary: last_summary.clone(),
-                elapsed: elapsed_seconds(),
-            };
-            let _ = app.emit("sync:exit", &payload);
-            return SyncResult {
-                ok: false,
-                error: None,
-            };
-        }
-    }
-
-    let payload = SyncExitPayload {
-        ok: true,
-        code: 0,
-        error: None,
-        summary: last_summary.clone(),
-        elapsed: elapsed_seconds(),
-    };
-    let _ = app.emit("sync:exit", &payload);
-    SyncResult {
-        ok: true,
-        error: None,
-    }
-}
-
-#[tauri::command]
-pub async fn sync_cancel(state: State<'_, AppState>) -> Result<SimpleResult, String> {
-    let killed = state
-        .active_child
-        .lock()
-        .await
-        .as_ref()
-        .map(|handle| {
-            handle.kill();
-            true
-        })
-        .unwrap_or(false);
-    Ok(SimpleResult {
-        ok: killed,
-        error: None,
-        detail: None,
-    })
-}
-
-// ---------------------------------------------------------------------------
 // export:open / files:notFound
 // ---------------------------------------------------------------------------
 
@@ -1133,64 +745,13 @@ pub fn files_not_found(state: State<'_, AppState>) -> NotFoundResult {
 // list:spotify / list:ytmusic / list:tidal-playlists
 // ---------------------------------------------------------------------------
 
-/// `PLAYLIST_RE` de main.js: `^\s*(★| )\s+(\S+)\s+(\d+)\s+tracks?\s+(.+)$`.
-fn playlist_re() -> regex::Regex {
-    regex::Regex::new(r"^\s*([★ ])\s+(\S+)\s+(\d+)\s+tracks?\s+(.+)$").expect("regex estática")
-}
-
-fn parse_playlist_lines(lines: &[String], star_means_liked: bool) -> Vec<PlaylistItem> {
-    let re = playlist_re();
-    lines
-        .iter()
-        .filter_map(|line| {
-            let caps = re.captures(line)?;
-            let starred = caps.get(1).map(|m| m.as_str() == "★").unwrap_or(false);
-            let id = caps.get(2).map(|m| m.as_str().to_string()).unwrap_or_default();
-            let count: u32 = caps.get(3).and_then(|m| m.as_str().parse().ok()).unwrap_or(0);
-            let name = caps.get(4).map(|m| m.as_str().trim().to_string()).unwrap_or_default();
-            if star_means_liked {
-                Some(PlaylistItem {
-                    id,
-                    count,
-                    name,
-                    liked: Some(starred),
-                    is_favorites: None,
-                })
-            } else {
-                let is_favorites = starred;
-                Some(PlaylistItem {
-                    id: if is_favorites { "favorites".to_string() } else { id },
-                    count,
-                    name: if is_favorites { "Mis favoritos".to_string() } else { name },
-                    liked: None,
-                    is_favorites: Some(is_favorites),
-                })
-            }
-        })
-        .collect()
-}
-
-fn list_failure(lines: &[String], result: &crate::python::RunResult) -> ListResult {
-    let re = playlist_re();
-    let detail = lines
-        .iter()
-        .find(|l| !l.trim().is_empty() && !re.is_match(l))
-        .cloned()
-        .or_else(|| result.error.clone());
-    ListResult {
-        ok: false,
-        error: Some(detail.unwrap_or_else(|| format!("Código {}", result.code))),
-        items: None,
-    }
-}
-
 async fn run_list(
     state: &AppState,
     args: &[String],
     extra_env: HashMap<String, String>,
     timeout_ms: u64,
 ) -> (crate::python::RunResult, Vec<String>) {
-    let lines: Arc<Mutex<Vec<String>>> = Arc::new(Mutex::new(Vec::new()));
+    let lines: Arc<std::sync::Mutex<Vec<String>>> = Arc::new(std::sync::Mutex::new(Vec::new()));
     let on_line = {
         let lines = lines.clone();
         Arc::new(move |line: String| lines.lock().unwrap().push(line))
@@ -1224,7 +785,7 @@ pub async fn list_spotify(
     Ok(ListResult {
         ok: true,
         error: None,
-        items: Some(parse_playlist_lines(&lines, false)),
+        items: Some(parse_playlist_ndjson(&lines)),
     })
 }
 
@@ -1259,7 +820,7 @@ pub async fn list_ytmusic(
     Ok(ListResult {
         ok: true,
         error: None,
-        items: Some(parse_playlist_lines(&lines, true)),
+        items: Some(parse_playlist_ndjson(&lines)),
     })
 }
 
@@ -1298,79 +859,6 @@ pub async fn list_tidal_playlists(
     Ok(ListResult {
         ok: true,
         error: None,
-        items: Some(parse_playlist_lines(&lines, false)),
+        items: Some(parse_playlist_ndjson(&lines)),
     })
-}
-
-#[cfg(test)]
-mod tests {
-    use super::*;
-
-    #[test]
-    fn playlist_re_parses_star_and_plain_lines() {
-        let lines = vec![
-            "★ LM 42 tracks Me gusta".to_string(),
-            "  PL123 7 tracks Mi playlist".to_string(),
-            "   PL9  3 track Sencillo".to_string(),
-        ];
-        let yt = parse_playlist_lines(&lines, true);
-        assert_eq!(yt.len(), 3);
-        assert_eq!(yt[0].id, "LM");
-        assert_eq!(yt[0].count, 42);
-        assert_eq!(yt[0].liked, Some(true));
-        assert_eq!(yt[1].liked, Some(false));
-
-        let tt = parse_playlist_lines(&lines, false);
-        assert_eq!(tt[0].id, "favorites");
-        assert_eq!(tt[0].name, "Mis favoritos");
-        assert_eq!(tt[0].is_favorites, Some(true));
-        assert_eq!(tt[1].is_favorites, Some(false));
-        assert_eq!(tt[2].count, 3);
-        assert_eq!(tt[2].name, "Sencillo");
-    }
-
-    #[test]
-    fn playlist_re_ignores_non_listing_lines() {
-        let lines = vec!["un error del CLI".to_string()];
-        assert!(parse_playlist_lines(&lines, false).is_empty());
-    }
-
-    #[test]
-    fn summary_line_parses_json_payload() {
-        let summary = parse_summary_line(r#"SUMMARY {"matched":5,"total":10}"#).unwrap();
-        assert_eq!(summary["matched"], 5);
-        assert!(parse_summary_line("una línea normal").is_none());
-    }
-
-    #[test]
-    fn sync_options_deserialize_camel_case_keys() {
-        // Contrato histórico del renderer: playlistIds/playlistName/targetName.
-        let req: SyncRequest = serde_json::from_str(
-            r#"{"route":"st","options":{"mode":"playlists","playlistIds":["a","b"],"playlistName":"X","targetName":"Y","uri":"spotify:playlist:1"}}"#,
-        )
-        .unwrap();
-        assert_eq!(req.route, "st");
-        assert_eq!(req.options.mode.as_deref(), Some("playlists"));
-        assert_eq!(
-            req.options.playlist_ids.as_deref(),
-            Some(&["a".to_string(), "b".to_string()][..])
-        );
-        assert_eq!(req.options.playlist_name.as_deref(), Some("X"));
-        assert_eq!(req.options.target_name.as_deref(), Some("Y"));
-        assert_eq!(req.options.uri.as_deref(), Some("spotify:playlist:1"));
-    }
-
-    #[test]
-    fn playlist_item_serializes_is_favorites_camel_case() {
-        // El renderer lee p.isFavorites (igual que el DemoAdapter).
-        let item = PlaylistItem {
-            id: "favorites".to_string(),
-            count: 5,
-            name: "Mis favoritos".to_string(),
-            liked: None,
-            is_favorites: Some(true),
-        };
-        let json = serde_json::to_string(&item).unwrap();
-        assert!(json.contains("\"isFavorites\":true"), "got {json}");
-    }
 }

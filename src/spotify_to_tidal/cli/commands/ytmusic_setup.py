@@ -41,7 +41,8 @@ def run_browser_setup(ctx) -> None:
     ytmusicapi.setup(filepath=headers_file)
     print(
         f"YouTube Music headers saved to {headers_file}. "
-        "You can now run any --ytmusic-* command."
+        "You can now run any --ytmusic-* command.",
+        file=sys.stderr,
     )
 
 
@@ -64,7 +65,8 @@ def run_oauth(ctx) -> None:
             )
         print(
             "To setup OAuth, you must provide your Google Cloud Client ID "
-            "and Client Secret."
+            "and Client Secret.",
+            file=sys.stderr,
         )
         client_id = input("Enter Client ID: ").strip()
         client_secret = getpass.getpass("Enter Client Secret: ").strip()
@@ -74,7 +76,7 @@ def run_oauth(ctx) -> None:
             "example_config.yml placeholders."
         )
 
-    print("\nStarting YouTube Music OAuth setup flow...")
+    print("\nStarting YouTube Music OAuth setup flow...", file=sys.stderr)
     try:
         ytmusicapi.setup_oauth(
             client_id=client_id,
@@ -128,5 +130,5 @@ def run_oauth(ctx) -> None:
             "oauth.json, client_id, client_secret)."
         )
 
-    print("\nOAuth setup complete! Saved to oauth.json.")
-    print(f"{config_path} was updated automatically (ytmusic block).")
+    print("\nOAuth setup complete! Saved to oauth.json.", file=sys.stderr)
+    print(f"{config_path} was updated automatically (ytmusic block).", file=sys.stderr)

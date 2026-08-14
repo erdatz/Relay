@@ -52,6 +52,12 @@ from ...domain.matching.ytmusic_tidal import (
 )
 from .playlists import yt_artist_names, yt_duration_ms
 
+# Errores de red/Tidal que la búsqueda distingue del resto (retries,
+# governor y la traducción service-side de "tidal-unavailable"). Expuestos
+# como tupla desde aquí para que los services los capturen sin importar el
+# SDK de Tidal (regla de capas: solo providers importa los SDKs).
+TIDAL_NETWORK_ERRORS: tuple = (TooManyRequests, requests.RequestException)
+
 __all__ = ["search_tidal_candidates", "SearchStats", "StrategyTelemetry"]
 
 log = logging.getLogger(__name__)

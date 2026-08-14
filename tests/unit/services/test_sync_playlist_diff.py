@@ -5,6 +5,10 @@ whenever the order differed or a transient search failure dropped entries
 from the new list. These tests pin the non-destructive behaviour:
 add-only, remove-only, mixed diffs, and the single remaining destructive
 path (pure reorder, which Tidal cannot express otherwise).
+
+The rewrite lives in ``services.tidal_destination.rewrite_playlist_contents``
+(single implementation shared by the services); these tests drive it through
+the public ``sync_playlist`` to pin the end-to-end behaviour.
 """
 
 from __future__ import annotations
@@ -14,6 +18,7 @@ import asyncio
 import pytest
 
 from spotify_to_tidal.services import spotify_sync_service as svc
+from spotify_to_tidal.services import tidal_destination as destination
 
 
 def _fake_tidal_track(tid: int):
@@ -39,7 +44,9 @@ def _run_sync_playlist(mocker, old_ids, new_ids):
 
     mocker.patch.object(svc, "fetch_playlist_tracks", new=_fetch_playlist_tracks)
     mocker.patch.object(
-        svc, "get_all_playlist_tracks", new=lambda p: asyncio.sleep(0) or _fetch_old_tracks(p) if False else _fetch_old_tracks(p)
+        destination,
+        "get_all_playlist_tracks",
+        new=lambda p: asyncio.sleep(0) or _fetch_old_tracks(p) if False else _fetch_old_tracks(p),
     )
     mocker.patch.object(svc, "populate_track_match_cache", return_value=None)
     mocker.patch.object(svc, "search_new_tracks_on_tidal", new=lambda *a, **k: asyncio.sleep(0))
@@ -48,9 +55,9 @@ def _run_sync_playlist(mocker, old_ids, new_ids):
         "get_tracks_for_new_tidal_playlist",
         new=lambda tracks, cache: list(new_ids),
     )
-    add_mock = mocker.patch.object(svc, "add_multiple_tracks_to_playlist")
-    clear_mock = mocker.patch.object(svc, "clear_tidal_playlist")
-    remove_mock = mocker.patch.object(svc, "remove_tracks_from_playlist")
+    add_mock = mocker.patch.object(destination, "add_multiple_tracks_to_playlist")
+    clear_mock = mocker.patch.object(destination, "clear_tidal_playlist")
+    remove_mock = mocker.patch.object(destination, "remove_tracks_from_playlist")
 
     stats = asyncio.run(
         svc.sync_playlist(

@@ -18,7 +18,7 @@ __all__ = ["run_export_favorites"]
 
 
 def _run_export_favorites(ctx) -> None:
-    print("Opening Tidal session")
+    print("Opening Tidal session", file=sys.stderr)
     tidal_session = open_tidal_session()
     if not tidal_session.check_login():
         sys.exit("Could not connect to Tidal")

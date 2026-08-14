@@ -15,14 +15,13 @@ from __future__ import annotations
 import asyncio
 import logging
 import sys
-from typing import Callable, List, Mapping, Sequence
+from typing import TYPE_CHECKING, Callable, List, Mapping, Sequence
 
-import spotipy
-import tidalapi
 from tqdm import tqdm
 
 from ..config import AppConfig
 from ..domain.exports import write_simple_not_found_log
+from ..domain.models import PlaylistRef, SyncResult
 from ..domain.matching.spotify_tidal import match
 from ..domain.matching.text import canonicalize_text, simple
 from ..infrastructure.cache import (
@@ -38,29 +37,23 @@ from ..providers.spotify import (
     fetch_user_playlists,
 )
 from ..providers.tidal import (
-    add_multiple_tracks_to_playlist,
-    clear_tidal_playlist,
     get_all_favorites,
-    get_all_playlist_tracks,
     get_tidal_playlists_by_name,
-    remove_tracks_from_playlist,
     tidal_search,
 )
+from .protocols import SpotifySession, TidalSession
+from .tidal_destination import (
+    dedupe_ids,
+    emit_progress,
+    load_or_create_playlist,
+    rewrite_playlist_contents,
+)
+
+if TYPE_CHECKING:
+    import spotipy
+    import tidalapi
 
 log = logging.getLogger(__name__)
-
-
-def _emit_progress(matched: int, total: int, not_found: int) -> None:
-    """Stream one ``PROGRESS <matched> <total> <not_found>`` line to stderr.
-
-    The desktop app (Electron) consumes these lines to render live progress;
-    stderr + flush keeps them flowing even when stdout is block-buffered.
-    """
-    # El \r inicial pisa la barra tqdm que puede estar a mitad de linea en
-    # el mismo flujo (tqdm no termina con \n): asi la linea PROGRESS queda
-    # limpia para el parser de la app (el pump de Electron toma el tail
-    # posterior al ultimo \r) y no se fusiona con la barra.
-    print(f"\rPROGRESS {matched} {total} {not_found}", file=sys.stderr, flush=True)
 
 __all__ = [
     # Async core
@@ -206,7 +199,8 @@ def get_tracks_for_new_tidal_playlist(
             artist_names = ", ".join(a["name"] for a in track["artists"])
             print(
                 f'Duplicate found: Track "{track["name"]}" by {artist_names} '
-                f"will be ignored"
+                f"will be ignored",
+                file=sys.stderr,
             )
         else:
             output.append(tidal_id)
@@ -218,7 +212,7 @@ def get_tracks_for_new_tidal_playlist(
 # The actual Tidal search loop
 # ---------------------------------------------------------------------------
 async def search_new_tracks_on_tidal(
-    tidal_session: tidalapi.Session,
+    tidal_session: TidalSession,
     spotify_tracks: Sequence[dict],
     playlist_name: str,
     config: AppConfig,
@@ -311,7 +305,7 @@ async def search_new_tracks_on_tidal(
                 f"{spotify_track.get('name') or 'Unknown Track'}"
             )
             not_found_lines.append(line)
-            print(f"Could not find the track {line}")
+            print(f"Could not find the track {line}", file=sys.stderr)
             continue
         hit = result
         if hit:
@@ -326,7 +320,7 @@ async def search_new_tracks_on_tidal(
                 f"{spotify_track.get('name') or 'Unknown Track'}"
             )
             not_found_lines.append(line)
-            print(f"Could not find the track {line}")
+            print(f"Could not find the track {line}", file=sys.stderr)
 
     if not_found_lines:
         write_simple_not_found_log(not_found_lines, playlist_name)
@@ -336,14 +330,14 @@ async def search_new_tracks_on_tidal(
 # Async core
 # ---------------------------------------------------------------------------
 async def sync_playlist(
-    spotify_session: spotipy.Spotify,
-    tidal_session: tidalapi.Session,
+    spotify_session: SpotifySession,
+    tidal_session: TidalSession,
     spotify_playlist: dict,
     tidal_playlist: tidalapi.Playlist | None,
     config: AppConfig,
     track_cache: TrackMatchCache,
     failure_cache: MatchFailureDatabase,
-) -> dict:
+) -> SyncResult:
     """Sync ``spotify_playlist`` into ``tidal_playlist`` (creating it if needed).
 
     Returns a stats dict ``{"total", "matched", "not_found"}`` — the
@@ -358,18 +352,16 @@ async def sync_playlist(
     if not spotify_tracks:
         return {"total": 0, "matched": 0, "not_found": 0}
 
-    if tidal_playlist:
-        old_tidal_tracks = await get_all_playlist_tracks(tidal_playlist)
-    else:
+    if tidal_playlist is None:
         log.info(
             "No Tidal playlist for '%s' — creating it", spotify_playlist["name"]
         )
-        tidal_playlist = await asyncio.to_thread(
-            tidal_session.user.create_playlist,
-            spotify_playlist["name"],
-            spotify_playlist["description"],
-        )
-        old_tidal_tracks = []
+    tidal_playlist, old_tidal_tracks = await load_or_create_playlist(
+        tidal_session,
+        spotify_playlist["name"],
+        spotify_playlist["description"],
+        tidal_playlist,
+    )
 
     populate_track_match_cache(spotify_tracks, old_tidal_tracks, track_cache)
     await search_new_tracks_on_tidal(
@@ -388,38 +380,9 @@ async def sync_playlist(
     # transient search failure dropped entries from the new list, and a
     # crash between clear and re-add left the playlist empty.
     old_tidal_track_ids = [t.id for t in old_tidal_tracks]
-    old_set = set(old_tidal_track_ids)
-    new_set = set(new_tidal_track_ids)
-
-    if old_set == new_set:
-        if old_tidal_track_ids == new_tidal_track_ids:
-            log.info("No changes to write to Tidal playlist")
-        else:
-            # Reorder-only change: Tidal exposes no reordering API, so a
-            # clear+rewrite is the only way to match the new order. It is
-            # the single remaining destructive path and loses no content.
-            log.info("Playlist reordered; rewriting to match the new order")
-            await asyncio.to_thread(clear_tidal_playlist, tidal_playlist)
-            await asyncio.to_thread(
-                add_multiple_tracks_to_playlist,
-                tidal_playlist,
-                new_tidal_track_ids,
-            )
-    else:
-        to_add = [tid for tid in new_tidal_track_ids if tid not in old_set]
-        to_remove = [
-            i for i, tid in enumerate(old_tidal_track_ids) if tid not in new_set
-        ]
-        if to_remove:
-            await asyncio.to_thread(
-                remove_tracks_from_playlist, tidal_playlist, to_remove
-            )
-        if to_add:
-            await asyncio.to_thread(
-                add_multiple_tracks_to_playlist, tidal_playlist, to_add
-            )
-        if not to_add and not to_remove:
-            log.info("No changes to write to Tidal playlist")
+    await rewrite_playlist_contents(
+        tidal_playlist, old_tidal_track_ids, new_tidal_track_ids
+    )
 
     matched = sum(
         1
@@ -434,12 +397,12 @@ async def sync_playlist(
 
 
 async def sync_favorites(
-    spotify_session: spotipy.Spotify,
-    tidal_session: tidalapi.Session,
+    spotify_session: SpotifySession,
+    tidal_session: TidalSession,
     config: AppConfig,
     track_cache: TrackMatchCache,
     failure_cache: MatchFailureDatabase,
-) -> dict:
+) -> SyncResult:
     """Sync the user's Spotify liked songs into their Tidal favorites.
 
     Returns the same stats dict contract as :func:`sync_playlist`.
@@ -456,15 +419,18 @@ async def sync_favorites(
     await search_new_tracks_on_tidal(
         tidal_session, spotify_tracks, "Favorites", config, track_cache,
         failure_cache,
-        progress_cb=lambda done, total: _emit_progress(done, total, 0),
+        progress_cb=lambda done, total: emit_progress(done, total, 0),
     )
 
     existing_favorite_ids = {t.id for t in old_tidal_tracks}
-    new_ids: list[int] = []
-    for spotify_track in spotify_tracks:
-        match_id = track_cache.get(spotify_track["id"])
-        if match_id and match_id not in existing_favorite_ids:
-            new_ids.append(match_id)
+    new_ids = dedupe_ids(
+        [
+            match_id
+            for spotify_track in spotify_tracks
+            if (match_id := track_cache.get(spotify_track["id"]))
+        ],
+        existing_favorite_ids,
+    )
 
     if new_ids:
         limiter = AsyncRateLimiter(
@@ -495,7 +461,7 @@ async def sync_favorites(
                     )
                     loop_not_found += 1
                 if (idx + 1) % 10 == 0 or idx + 1 == len(new_ids):
-                    _emit_progress(loop_matched, len(new_ids), loop_not_found)
+                    emit_progress(loop_matched, len(new_ids), loop_not_found)
     else:
         log.info("No new tracks to add to Tidal favorites")
 
@@ -521,13 +487,13 @@ _CROSS_PLAYLIST_CONCURRENCY = 3
 
 
 async def _sync_all_playlists(
-    spotify_session: spotipy.Spotify,
-    tidal_session: tidalapi.Session,
-    playlists: Sequence[tuple[dict, tidalapi.Playlist | None]],
+    spotify_session: SpotifySession,
+    tidal_session: TidalSession,
+    playlists: Sequence[PlaylistRef],
     config: AppConfig,
     track_cache: TrackMatchCache,
     failure_cache: MatchFailureDatabase,
-) -> dict:
+) -> SyncResult:
     """Sync every ``(spotify_playlist, tidal_playlist|None)`` in parallel.
 
     Returns the aggregated ``{"total", "matched", "not_found"}`` across
@@ -535,7 +501,7 @@ async def _sync_all_playlists(
     """
     sem = asyncio.Semaphore(_CROSS_PLAYLIST_CONCURRENCY)
 
-    async def _one(pair: tuple[dict, tidalapi.Playlist | None]) -> dict:
+    async def _one(pair: PlaylistRef) -> SyncResult:
         async with sem:
             sp, td = pair
             return await sync_playlist(
@@ -557,7 +523,7 @@ async def _sync_all_playlists(
     matched_acum = 0
     not_found_acum = 0
 
-    async def _tracked(pair: tuple[dict, tidalapi.Playlist | None]) -> dict:
+    async def _tracked(pair: PlaylistRef) -> SyncResult:
         nonlocal done_pl, matched_acum, not_found_acum
         stats = await _one(pair)
         if isinstance(stats, dict):
@@ -565,13 +531,13 @@ async def _sync_all_playlists(
             matched_acum += stats.get("matched", 0)
             not_found_acum += stats.get("not_found", 0)
             if total_estimate > 0:
-                _emit_progress(matched_acum, total_estimate, not_found_acum)
+                emit_progress(matched_acum, total_estimate, not_found_acum)
         return stats
 
     results = await asyncio.gather(
         *(_tracked(p) for p in playlists), return_exceptions=True
     )
-    total = {"total": 0, "matched": 0, "not_found": 0}
+    total: SyncResult = {"total": 0, "matched": 0, "not_found": 0}
     for stats in results:
         if isinstance(stats, Exception):
             # Aislar el lote: una playlist fallida no tira abajo las demás.
@@ -584,14 +550,14 @@ async def _sync_all_playlists(
 
 
 def sync_playlists_wrapper(
-    spotify_session: spotipy.Spotify,
-    tidal_session: tidalapi.Session,
-    playlists: Sequence[tuple[dict, tidalapi.Playlist | None]],
+    spotify_session: SpotifySession,
+    tidal_session: TidalSession,
+    playlists: Sequence[PlaylistRef],
     config: AppConfig,
     *,
     track_cache: TrackMatchCache | None = None,
     failure_cache: MatchFailureDatabase | None = None,
-) -> dict:
+) -> SyncResult:
     """Sync every ``(spotify_playlist, tidal_playlist|None)`` in parallel.
 
     Returns the aggregated ``{"total", "matched", "not_found"}`` stats.
@@ -607,13 +573,13 @@ def sync_playlists_wrapper(
 
 
 def sync_favorites_wrapper(
-    spotify_session: spotipy.Spotify,
-    tidal_session: tidalapi.Session,
+    spotify_session: SpotifySession,
+    tidal_session: TidalSession,
     config: AppConfig,
     *,
     track_cache: TrackMatchCache | None = None,
     failure_cache: MatchFailureDatabase | None = None,
-) -> dict:
+) -> SyncResult:
     """Sync Spotify liked songs into Tidal favorites.
 
     Returns the ``{"total", "matched", "not_found"}`` stats dict.
@@ -632,17 +598,17 @@ def sync_favorites_wrapper(
 def pick_tidal_playlist_for_spotify_playlist(
     spotify_playlist: dict,
     tidal_playlists: Mapping[str, tidalapi.Playlist],
-) -> tuple[dict, tidalapi.Playlist | None]:
+) -> PlaylistRef:
     """Pair a Spotify playlist with the Tidal playlist of the same name (or None)."""
     tidal_playlist = tidal_playlists.get(spotify_playlist["name"])
     return (spotify_playlist, tidal_playlist)
 
 
 def get_user_playlist_mappings(
-    spotify_session: spotipy.Spotify,
-    tidal_session: tidalapi.Session,
+    spotify_session: SpotifySession,
+    tidal_session: TidalSession,
     config: AppConfig,
-) -> List[tuple[dict, tidalapi.Playlist | None]]:
+) -> list[PlaylistRef]:
     """Return every user-owned Spotify playlist paired with its Tidal twin."""
     spotify_playlists = asyncio.run(
         fetch_user_playlists(spotify_session, excluded_ids=config.excluded_playlists)
@@ -655,24 +621,26 @@ def get_user_playlist_mappings(
 
 
 def get_playlists_from_config(
-    spotify_session: spotipy.Spotify,
-    tidal_session: tidalapi.Session,
+    spotify_session: SpotifySession,
+    tidal_session: TidalSession,
     config: AppConfig,
-) -> List[tuple[dict, tidalapi.Playlist | None]]:
+) -> list[PlaylistRef]:
     """Resolve the ``sync_playlists`` mappings from config.yml."""
-    output: list[tuple[dict, tidalapi.Playlist | None]] = []
+    output: list[PlaylistRef] = []
     for item in config.sync_playlists:
         sp_id = item["spotify_id"]
         td_id = item["tidal_id"]
         try:
             spotify_playlist = spotify_session.playlist(playlist_id=sp_id)
-        except spotipy.SpotifyException as e:
-            print(f"Error getting Spotify playlist {sp_id}")
+        except Exception as e:
+            # Re-raise con contexto; el tipo exacto (spotipy.SpotifyException)
+            # lo decide el provider, no el service (capa de sesiones).
+            print(f"Error getting Spotify playlist {sp_id}", file=sys.stderr)
             raise
         try:
             tidal_playlist = tidal_session.playlist(playlist_id=td_id)
         except Exception as e:
-            print(f"Error getting Tidal playlist {td_id}")
+            print(f"Error getting Tidal playlist {td_id}", file=sys.stderr)
             raise
         output.append((spotify_playlist, tidal_playlist))
     return output

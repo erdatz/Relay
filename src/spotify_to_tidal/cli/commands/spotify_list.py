@@ -1,13 +1,9 @@
 """``--spotify-list`` command (list the current user's Spotify playlists).
 
-Opens a Spotify session from the config and prints every playlist owned
-by the user to stdout, one line per playlist, in the same shape as
-``--ytmusic-list`` — the contract the Electron ``PLAYLIST_RE`` parser
-consumes (design D7):
-
-* ``  <id> <count> tracks <name>``
-
-No Tidal session is required: the listing only reads Spotify.
+Opens a Spotify session from the config and emits every playlist owned by
+the user as one NDJSON ``playlist`` event per line on stdout — the shell
+parses it in ``commands.rs`` (design D7). No Tidal session is required:
+the listing only reads Spotify.
 """
 
 from __future__ import annotations
@@ -16,13 +12,14 @@ import asyncio
 import sys
 
 from ...config import AppConfig
+from ...infrastructure import ndjson
 from ...providers.spotify import fetch_user_playlists, open_spotify_session
 
 __all__ = ["run_list"]
 
 
 def run_list(ctx) -> None:
-    """Print every playlist owned by the current user, one per line."""
+    """Emit every playlist owned by the current user, one NDJSON line each."""
     config: AppConfig = ctx.config
     if not config.spotify:
         sys.exit(
@@ -40,4 +37,6 @@ def run_list(ctx) -> None:
     )
     for pl in playlists:
         count = (pl.get("tracks") or {}).get("total") or 0
-        print(f"  {pl['id']} {count} tracks {pl['name']}")
+        ndjson.emit(
+            {"type": "playlist", "id": pl["id"], "count": count, "name": pl["name"]}
+        )

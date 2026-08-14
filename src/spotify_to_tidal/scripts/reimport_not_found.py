@@ -45,7 +45,7 @@ DEFAULT_PLAYLIST_NAMES = ("Erdatz Favorites", "Erdtz Favorites")
 
 def _log_factory(log_path: Path):
     def log(message: str) -> None:
-        print(message, flush=True)
+        print(message, file=sys.stderr, flush=True)
         with log_path.open("a", encoding="utf-8") as f:
             f.write(message + "\n")
 
@@ -74,7 +74,17 @@ async def _async_main(args: argparse.Namespace) -> int:
     log_path.write_text("", encoding="utf-8")
     log = _log_factory(log_path)
 
-    config = load_config(args.config)
+    try:
+        config = load_config(args.config)
+    except ValueError as e:
+        # Config rota: fail-fast con mensaje claro y SUMMARY error.
+        log(f"ERROR: {e}")
+        emit_summary(
+            {"total": 0, "matched": 0, "not_found": 0},
+            0.0,
+            status="error",
+        )
+        return 1
     if not config.spotify:
         log("ERROR: config.yml has no 'spotify' section.")
         emit_summary(

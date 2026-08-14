@@ -15,18 +15,28 @@ import asyncio
 import logging
 import sys
 from collections.abc import Callable
+from typing import TYPE_CHECKING
 
-import tidalapi
 from tqdm import tqdm
 
 from ..domain.exports import write_not_found_txt
+from ..domain.models import FailedTrackDetail, SyncResult
 from ..infrastructure.retry import repeat_on_request_error
 from ..providers.tidal import (
-    add_multiple_tracks_to_playlist,
     get_all_favorites,
     get_all_playlists,
     get_all_playlist_tracks,
 )
+from .protocols import TidalSession
+from .tidal_destination import (
+    add_missing_tracks,
+    dedupe_ids,
+    emit_progress,
+    find_or_create_playlist,
+)
+
+if TYPE_CHECKING:
+    import tidalapi
 
 __all__ = [
     "FAVORITES_SENTINEL",
@@ -68,25 +78,12 @@ def normalize_playlist_name(name: str | None) -> str | None:
     return stripped
 
 
-def _emit_progress(matched: int, total: int, not_found: int) -> None:
-    """Stream one ``PROGRESS <matched> <total> <not_found>`` line to stderr.
-
-    The desktop app (Electron) consumes these lines to render live progress;
-    stderr + flush keeps them flowing even when stdout is block-buffered.
-    """
-    # El \r inicial pisa la barra tqdm que puede estar a mitad de linea en
-    # el mismo flujo (tqdm no termina con \n): asi la linea PROGRESS queda
-    # limpia para el parser de la app (el pump de Electron toma el tail
-    # posterior al ultimo \r) y no se fusiona con la barra.
-    print(f"\rPROGRESS {matched} {total} {not_found}", file=sys.stderr, flush=True)
-
-
 # ---------------------------------------------------------------------------
 # Favorites → playlist on another account
 # ---------------------------------------------------------------------------
 async def copy_tidal_favorites_between_accounts(
-    source_session: tidalapi.Session,
-    target_session: tidalapi.Session,
+    source_session: TidalSession,
+    target_session: TidalSession,
     playlist_name: str,
 ) -> None:
     log.info("Loading favorites from source Tidal account...")
@@ -97,34 +94,27 @@ async def copy_tidal_favorites_between_accounts(
     log.info("Found %d favorite tracks in source account", len(source_ids))
 
     target_playlists = await get_all_playlists(target_session.user)
-    target_playlist = next(
-        (p for p in target_playlists if p.name == playlist_name), None
+    target_playlist, existing_tracks = await find_or_create_playlist(
+        target_session,
+        playlist_name,
+        "Imported from another Tidal account",
+        existing_playlists=target_playlists,
     )
-    if target_playlist is None:
-        log.info("Creating target playlist '%s'", playlist_name)
-        target_playlist = await asyncio.to_thread(
-            target_session.user.create_playlist,
-            playlist_name,
-            "Imported from another Tidal account",
-        )
-        existing_ids: set[int] = set()
-    else:
-        log.info("Updating existing target playlist '%s'", playlist_name)
-        existing_ids = {t.id for t in await get_all_playlist_tracks(target_playlist)}
+    existing_ids = {t.id for t in existing_tracks}
 
-    new_ids = [tid for tid in source_ids if tid not in existing_ids]
+    new_ids = dedupe_ids(source_ids, existing_ids)
     if not new_ids:
         log.info("No new tracks to copy.")
         return
 
     log.info("Copying %d tracks to target playlist...", len(new_ids))
-    await asyncio.to_thread(add_multiple_tracks_to_playlist, target_playlist, new_ids)
+    await add_missing_tracks(target_playlist, new_ids)
     log.info("Done copying favorites between accounts.")
 
 
 def copy_tidal_favorites_between_accounts_wrapper(
-    source_session: tidalapi.Session,
-    target_session: tidalapi.Session,
+    source_session: TidalSession,
+    target_session: TidalSession,
     playlist_name: str,
 ) -> None:
     asyncio.run(
@@ -137,7 +127,7 @@ def copy_tidal_favorites_between_accounts_wrapper(
 # ---------------------------------------------------------------------------
 # Any playlist → any playlist (with favorites sentinel support on both ends)
 # ---------------------------------------------------------------------------
-def _track_details(source_tracks: list, track_ids: list) -> list[dict]:
+def _track_details(source_tracks: list, track_ids: list) -> list[FailedTrackDetail]:
     """Map Tidal track ids back to ``{"id", "name", "artist"}`` so the
     results screen can show WHICH tracks failed, not just a count.
     """
@@ -157,7 +147,7 @@ def _track_details(source_tracks: list, track_ids: list) -> list[dict]:
     return details
 
 
-def _report_failed_tracks(failed: list[dict], destination_label: str) -> None:
+def _report_failed_tracks(failed: list[FailedTrackDetail], destination_label: str) -> None:
     """Surface failed tracks: a console line (visible in the desktop app log)
     and a ``songs not found - <name> <ts>.txt`` file matching the st/yt
     export convention (``<id>: <artists> - <title>`` per line).
@@ -189,12 +179,12 @@ def _report_failed_tracks(failed: list[dict], destination_label: str) -> None:
 
 
 async def copy_tidal_playlist_between_accounts(
-    source_session: tidalapi.Session,
-    target_session: tidalapi.Session,
+    source_session: TidalSession,
+    target_session: TidalSession,
     source_playlist_name: str,
     target_playlist_name: str | None = None,
     cancel_check: Callable[[], bool] | None = None,
-) -> dict:
+) -> SyncResult:
     """Copy a playlist (or the favorites sentinel) between two accounts.
 
     ``cancel_check`` is consulted at chunk boundaries (playlist path) and
@@ -236,7 +226,7 @@ async def copy_tidal_playlist_between_accounts(
                 target_session.user.favorites, order="DATE"
             )
         }
-        new_ids = [tid for tid in source_ids if tid not in existing_ids]
+        new_ids = dedupe_ids(source_ids, existing_ids)
         skipped = len(source_ids) - len(new_ids)
         source_by_id = {t.id: t for t in source_tracks}
         failed_tids: list = []
@@ -290,7 +280,7 @@ async def copy_tidal_playlist_between_accounts(
                 log.warning("Track %s (%s) not added after retries: %s", tid, label, e)
                 not_found += 1
             if (idx + 1) % 10 == 0 or idx + 1 == len(new_ids):
-                _emit_progress(matched, len(new_ids), not_found)
+                emit_progress(matched, len(new_ids), not_found)
         _report_failed_tracks(_track_details(source_tracks, failed_tids), destination_name)
         log.info("Done copying tracks to target favorites.")
         return {
@@ -304,22 +294,15 @@ async def copy_tidal_playlist_between_accounts(
         }
 
     target_playlists = await get_all_playlists(target_session.user)
-    target_playlist = next(
-        (p for p in target_playlists if p.name == destination_name), None
+    target_playlist, existing_tracks = await find_or_create_playlist(
+        target_session,
+        destination_name,
+        f"Imported from Tidal source '{source_label}'",
+        existing_playlists=target_playlists,
     )
-    if target_playlist is None:
-        log.info("Creating target playlist '%s'", destination_name)
-        target_playlist = await asyncio.to_thread(
-            target_session.user.create_playlist,
-            destination_name,
-            f"Imported from Tidal source '{source_label}'",
-        )
-        existing_ids = set()
-    else:
-        log.info("Updating existing target playlist '%s'", destination_name)
-        existing_ids = {t.id for t in await get_all_playlist_tracks(target_playlist)}
+    existing_ids = {t.id for t in existing_tracks}
 
-    new_ids = [tid for tid in source_ids if tid not in existing_ids]
+    new_ids = dedupe_ids(source_ids, existing_ids)
     skipped = len(source_ids) - len(new_ids)
     if skipped:
         print(
@@ -340,12 +323,11 @@ async def copy_tidal_playlist_between_accounts(
         }
 
     log.info("Copying %d tracks to target playlist...", len(new_ids))
-    matched, not_found, cancelled, failed_tids = await asyncio.to_thread(
-        add_multiple_tracks_to_playlist,
+    matched, not_found, cancelled, failed_tids = await add_missing_tracks(
         target_playlist,
         new_ids,
         cancel_check=cancel_check,
-        progress_cb=_emit_progress,
+        progress_cb=emit_progress,
     )
     _report_failed_tracks(_track_details(source_tracks, failed_tids), destination_name)
     log.info("Done copying playlist between accounts.")
@@ -361,12 +343,12 @@ async def copy_tidal_playlist_between_accounts(
 
 
 def copy_tidal_playlist_between_accounts_wrapper(
-    source_session: tidalapi.Session,
-    target_session: tidalapi.Session,
+    source_session: TidalSession,
+    target_session: TidalSession,
     source_playlist_name: str,
     target_playlist_name: str | None = None,
     cancel_check: Callable[[], bool] | None = None,
-) -> dict:
+) -> SyncResult:
     return asyncio.run(
         copy_tidal_playlist_between_accounts(
             source_session,

@@ -4,8 +4,10 @@ pub mod commands;
 pub mod config;
 pub mod notfound;
 pub mod oauth;
+pub mod parsers;
 pub mod python;
 pub mod store;
+pub mod sync;
 pub mod tidal;
 
 use std::path::PathBuf;
@@ -154,8 +156,8 @@ pub fn run() {
             commands::ytmusic_oauth_cancel,
             commands::ytmusic_setup,
             commands::open_external,
-            commands::sync_start,
-            commands::sync_cancel,
+            sync::sync_start,
+            sync::sync_cancel,
             commands::export_open,
             commands::files_not_found,
             commands::list_spotify,

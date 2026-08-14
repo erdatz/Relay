@@ -29,11 +29,14 @@ def test_sync_skips_already_present_tracks(mocker):
     existing_track.id = 111
     target_pl = mocker.Mock()
     target_pl.name = "test_playlist"
-    target_pl.tracks.return_value = [existing_track]
     tidal.user.playlists.return_value = [target_pl]
+    mocker.patch(
+        "spotify_to_tidal.services.tidal_destination.get_all_playlist_tracks",
+        return_value=[existing_track],
+    )
 
     mock_add = mocker.patch(
-        "spotify_to_tidal.services.ytmusic_sync_service.add_multiple_tracks_to_playlist"
+        "spotify_to_tidal.services.tidal_destination.add_multiple_tracks_to_playlist"
     )
 
     sync_ytmusic_to_tidal_wrapper(
@@ -76,7 +79,7 @@ def test_sync_governs_playlist_listing_read_and_write_calls(mocker):
         return_value=([{"tidal_id": 222}], [], {"matched": 1, "total": 1}),
     )
     add = mocker.patch(
-        "spotify_to_tidal.services.ytmusic_sync_service.add_multiple_tracks_to_playlist"
+        "spotify_to_tidal.services.tidal_destination.add_multiple_tracks_to_playlist"
     )
 
     sync_ytmusic_to_tidal_wrapper(

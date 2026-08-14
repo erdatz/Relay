@@ -101,9 +101,9 @@ def test_success_prints_auth_ok_and_exits_zero(
     )
 
     assert code == 0
-    stdout = capsys.readouterr().out
-    assert "AUTH_OK ytmusic" in stdout
-    assert "saved" in stdout
+    captured = capsys.readouterr()
+    assert "AUTH_OK ytmusic" in captured.out  # contrato de la UI: primera línea
+    assert "saved" in captured.err  # texto humano a stderr
     # setup wrote the file (fake) and YTMusic verified the session.
     assert out.read_text(encoding="utf-8") == '{"fake": "headers"}'
     ytmusic_mocks.setup.assert_called_once()

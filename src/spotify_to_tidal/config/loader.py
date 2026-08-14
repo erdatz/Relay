@@ -56,32 +56,6 @@ class AppConfig:
     def ytmusic_client_secret(self) -> str | None:
         return self.ytmusic.get("client_secret")
 
-    @property
-    def ytmusic_tidal_max_concurrency(self) -> int:
-        """Maximum in-flight Tidal calls for YouTube matching.
-
-        Existing top-level tuning is inherited but capped at a safe default;
-        the YouTube block can opt into a different explicit ceiling.
-        """
-        inherited = min(max(self.max_concurrency, 1), 4)
-        raw = self.ytmusic.get("tidal_max_concurrency", inherited)
-        try:
-            value = int(raw)
-        except (TypeError, ValueError):
-            return inherited
-        return value if value > 0 else inherited
-
-    @property
-    def ytmusic_tidal_rate_limit(self) -> float:
-        """Initial/maximum Tidal request rate used by the adaptive governor."""
-        inherited = min(max(float(self.rate_limit), 1.0), 4.0)
-        raw = self.ytmusic.get("tidal_rate_limit", inherited)
-        try:
-            value = float(raw)
-        except (TypeError, ValueError):
-            return inherited
-        return value if value > 0 else inherited
-
     # --- Sync tuning -------------------------------------------------------
     @property
     def max_concurrency(self) -> int:
@@ -116,14 +90,31 @@ class AppConfig:
 
 
 def load_config(path: str | Path = DEFAULT_CONFIG_PATH) -> AppConfig:
-    """Load a YAML config file. Missing / invalid files yield an empty config."""
+    """Load a YAML config file.
+
+    Fails fast with a clear message when the file EXISTS but cannot be
+    parsed as a YAML mapping (a broken config must never be silently
+    ignored — ``ValueError`` carries the path and the reason).
+
+    A missing file yields an empty config: the first-run / setup flows
+    (``--ytmusic-oauth``, the browser-headers setup) legitimately start
+    with no ``config.yml`` and create it. An empty or comments-only file
+    parses as ``None`` and is likewise an empty config.
+    """
     try:
         with open(path, "r", encoding="utf-8") as f:
-            data = yaml.safe_load(f) or {}
-        if not isinstance(data, dict):
-            data = {}
-    except (OSError, yaml.YAMLError, UnicodeDecodeError):
-        data = {}
+            data = yaml.safe_load(f)
+    except FileNotFoundError:
+        return AppConfig({})
+    except (OSError, UnicodeDecodeError) as e:
+        raise ValueError(f"{path} could not be read: {e}") from e
+    except yaml.YAMLError as e:
+        raise ValueError(f"{path} is not valid YAML: {e}") from e
+    if data is None:
+        # Archivo vacío o solo-comentarios: config vacía válida.
+        return AppConfig({})
+    if not isinstance(data, dict):
+        raise ValueError(f"{path} is not a YAML mapping (found {type(data).__name__})")
     return AppConfig(data)
 
 
