@@ -42,12 +42,12 @@ function renderSelect() {
   $("stepperLabel2").textContent = ROUTES[state.route].step2;
 
   const accountSource = isAccountSourceRoute(state.route);
+  const hasTarget = state.route === "tt" || state.route === "ss";
   // nameBlock: destino por nombre — siempre en ts/ys/ty/sy; solo en el
-  // modo "Crear playlist nueva…" en tt/ss (y en la demo).
-  $("nameBlock").hidden = !(
-    (isNameDestinationRoute(state.route) && REAL) ||
-    (accountSource && (!REAL || state.ttTargetMode === "new"))
-  );
+  // modo "Crear playlist nueva…" en tt/ss (tanto en real como en demo).
+  $("nameBlock").hidden = hasTarget
+    ? state.ttTargetMode !== "new"
+    : !isNameDestinationRoute(state.route);
   $("realSpotifyBlock").hidden = !(REAL && state.route === "st");
   // F2b: el export single-account vive en la ruta tt real (usa .session.yml).
   $("shareFavoritesBlock").hidden = !(REAL && state.route === "tt");
@@ -55,8 +55,10 @@ function renderSelect() {
   $("ytNameBlock").hidden = !(REAL && state.route === "yt");
   // El selector de playlists aparece en st (modo "Elegir playlists"),
   // yt, ys y sy; las rutas con selector de cuenta usan ttSourceBlock.
-  $("selectTools").hidden =
-    accountSource || (REAL && state.route === "st" && state.stMode !== "playlists");
+  const hideTools = accountSource || (REAL && state.route === "st" && state.stMode !== "playlists");
+  $("selectTools").hidden = hideTools;
+  $("playlistSearchWrap").hidden = hideTools;
+  $("selectActions").hidden = hideTools;
 
   if (accountSource) {
     renderTtSelects();
@@ -160,9 +162,13 @@ function renderTtSelects() {
   const sel = $("ttSourceSelect");
   const custom = $("ttSourceCustom");
   const favValue = sourceFavoritesValue(state.route);
+  const hasTarget = state.route === "tt" || state.route === "ss";
+
   if (!REAL) {
-    $("ttTargetBlock").hidden = state.route === "ts" || state.route === "ty";
-    $("nameBlock").hidden = false;
+    $("ttTargetBlock").hidden = !hasTarget;
+    $("nameBlock").hidden = hasTarget
+      ? state.ttTargetMode !== "new"
+      : !isNameDestinationRoute(state.route);
     $("nameHint").textContent =
       `Se copiarán ${DemoData.TIDAL_FAVORITES} favoritos. La playlist se crea o actualiza en cada sincronización.`;
     if (state.ttSource && state.ttSource !== favValue) {
@@ -177,7 +183,6 @@ function renderTtSelects() {
     return;
   }
 
-  const hasTarget = state.route === "tt" || state.route === "ss";
   // ss: el destino por defecto es "Crear playlist nueva…" (el destino
   // nunca modifica favoritos); el modo "favorites" no existe en ese par.
   if (state.route === "ss" && state.ttTargetMode === "favorites") {
@@ -187,7 +192,7 @@ function renderTtSelects() {
   $("ttTargetBlock").hidden = !hasTarget;
   $("nameBlock").hidden = hasTarget
     ? state.ttTargetMode !== "new"
-    : isNameDestinationRoute(state.route);
+    : !isNameDestinationRoute(state.route);
   $("nameHint").textContent =
     "La playlist se crea nueva en la cuenta destino al sincronizar.";
   updateTtTargetHint();
@@ -322,9 +327,15 @@ async function loadSpotifyPlaylists() {
   const actions = $("selectActions");
   const error = $("playlistError");
   const empty = $("playlistEmpty");
+  const searchWrap = $("playlistSearchWrap");
+  const searchInput = $("playlistSearchInput");
+  const searchEmpty = $("playlistSearchEmpty");
   skeleton.hidden = false;
   list.hidden = true;
   actions.hidden = true;
+  if (searchWrap) searchWrap.hidden = true;
+  if (searchInput) searchInput.value = "";
+  if (searchEmpty) searchEmpty.hidden = true;
   error.hidden = true;
   empty.hidden = true;
 
@@ -355,6 +366,7 @@ async function loadSpotifyPlaylists() {
 
   list.hidden = false;
   actions.hidden = false;
+  if (searchWrap) searchWrap.hidden = false;
   list.innerHTML = "";
   state.selected = new Set();
 
@@ -380,33 +392,43 @@ async function loadYtPlaylists() {
   const actions = $("selectActions");
   const error = $("playlistError");
   const empty = $("playlistEmpty");
+  const searchWrap = $("playlistSearchWrap");
+  const searchInput = $("playlistSearchInput");
+  const searchEmpty = $("playlistSearchEmpty");
   skeleton.hidden = false;
   list.hidden = true;
   actions.hidden = true;
+  if (searchWrap) searchWrap.hidden = true;
+  if (searchInput) searchInput.value = "";
+  if (searchEmpty) searchEmpty.hidden = true;
   error.hidden = true;
   empty.hidden = true;
 
   let res;
   try {
-    res = await adapter.listYtmusic();
+    res = await adapter.listYtPlaylists();
   } catch {
+    ytListInFlight = false;
     skeleton.hidden = true;
     error.hidden = false;
-    $("selectSub").textContent = "No se pudieron cargar tus playlists de YouTube Music. Vuelve a conectar la cuenta o revisa tu conexión.";
+    $("selectSub").textContent =
+      "No se pudieron cargar tus playlists de YouTube Music. Vuelve a conectar la cuenta o revisa tu conexión.";
     updateDock();
-    ytListInFlight = false;
     return;
   }
   ytListInFlight = false;
   skeleton.hidden = true;
+
   if (!res.ok) {
     error.hidden = false;
-    $("selectSub").textContent = "No se pudieron cargar tus playlists de YouTube Music. Vuelve a conectar la cuenta o revisa tu conexión.";
+    $("selectSub").textContent =
+      "No se pudieron cargar tus playlists de YouTube Music. Vuelve a conectar la cuenta o revisa tu conexión.";
     updateDock();
     return;
   }
 
-  if (res.items.length === 0) {
+  const items = res.items || [];
+  if (items.length === 0) {
     empty.hidden = false;
     state.selected = new Set();
     updateDock();
@@ -415,13 +437,17 @@ async function loadYtPlaylists() {
 
   list.hidden = false;
   actions.hidden = false;
+  if (searchWrap) searchWrap.hidden = false;
   list.innerHTML = "";
   state.selected = new Set();
 
-  res.items.forEach((p) => {
+  const favItem = { id: YT_LIKES_PLAYLIST_ID, name: "Canciones que te gustan", count: 0, liked: true };
+  const allItems = [favItem, ...items];
+
+  allItems.forEach((p) => {
     const { li, cb } = PlaylistList.createPlaylistItem(p, {
-      label: p.liked ? "Me gusta" : p.name,
-      checked: p.liked || res.items.length <= 8,
+      label: p.name,
+      checked: p.id === YT_LIKES_PLAYLIST_ID || items.length <= 4,
       showStar: Boolean(p.liked),
       onToggle: togglePlaylist,
     });
@@ -440,6 +466,9 @@ function loadPlaylists() {
   const actions = $("selectActions");
   const error = $("playlistError");
   const empty = $("playlistEmpty");
+  const searchWrap = $("playlistSearchWrap");
+  const searchInput = $("playlistSearchInput");
+  const searchEmpty = $("playlistSearchEmpty");
 
   setTimeout(() => {
     skeleton.hidden = true;
@@ -447,6 +476,9 @@ function loadPlaylists() {
     empty.hidden = true;
     list.hidden = false;
     actions.hidden = false;
+    if (searchWrap) searchWrap.hidden = false;
+    if (searchInput) searchInput.value = "";
+    if (searchEmpty) searchEmpty.hidden = true;
 
     list.innerHTML = "";
     Selection.playlistDataFor(state.route, DemoData).forEach((p) => {
@@ -475,43 +507,79 @@ function togglePlaylist(cb) {
 
 $("btnSelectAll").addEventListener("click", () => {
   document.querySelectorAll("#playlistList input[type=checkbox]").forEach((cb) => {
-    cb.checked = true;
-    state.selected.add(cb.id.replace("pl-", ""));
+    const li = cb.closest(".playlist-item");
+    if (!li || !li.hidden) {
+      cb.checked = true;
+      state.selected.add(cb.id.replace("pl-", ""));
+    }
   });
   updateDock();
 });
 
 $("btnSelectNone").addEventListener("click", () => {
   document.querySelectorAll("#playlistList input[type=checkbox]").forEach((cb) => {
-    cb.checked = false;
-    state.selected.delete(cb.id.replace("pl-", ""));
+    const li = cb.closest(".playlist-item");
+    if (!li || !li.hidden) {
+      cb.checked = false;
+      state.selected.delete(cb.id.replace("pl-", ""));
+    }
   });
   updateDock();
 });
 
+/* Buscador de playlists en tiempo real */
+const searchInputEl = $("playlistSearchInput");
+if (searchInputEl) {
+  searchInputEl.addEventListener("input", (e) => {
+    const query = (e.target.value || "").trim().toLowerCase();
+    const items = document.querySelectorAll("#playlistList .playlist-item");
+    let matchCount = 0;
+    items.forEach((li) => {
+      const nameEl = li.querySelector(".playlist-item__name");
+      const name = nameEl ? nameEl.textContent.toLowerCase() : "";
+      const match = !query || name.includes(query);
+      li.hidden = !match;
+      if (match) matchCount++;
+    });
+    const emptyEl = $("playlistSearchEmpty");
+    if (emptyEl) {
+      emptyEl.hidden = matchCount > 0 || items.length === 0;
+    }
+  });
+}
+
 $("btnRetryPlaylists").addEventListener("click", () => {
-  if (REAL && state.route === "yt") loadYtPlaylists();
-  else if (REAL && state.route === "st" && state.stMode === "playlists") {
+  if (REAL && (state.route === "yt" || state.route === "ys")) {
+    loadYtPlaylists();
+  } else if (REAL && state.route === "st" && state.stMode === "playlists") {
     loadSpotifyPlaylists();
+  } else if (REAL && state.route === "sy") {
+    loadSpotifyPlaylists();
+  } else {
+    state.played = false;
+    loadPlaylists();
   }
 });
 
 $("playlistName").addEventListener("input", (e) => {
-  state.playlistName = e.target.value.trim();
+  state.playlistName = e.target.value;
   updateDock();
 });
 
-/* Origen de la copia (tt): sentinel de favoritos por defecto (D7), una
-   playlist real de la lista cargada, u otra playlist nombrada (manual). */
+/* Origen de la copia (tt): favoritos (default), o "Otra playlist…" que
+   revela el input para escribir el nombre a mano. */
 $("ttSourceSelect").addEventListener("change", (e) => {
-  const v = e.target.value;
   const custom = $("ttSourceCustom");
-  custom.hidden = v !== "__custom__";
-  if (v === "__custom__") {
+  const favValue = sourceFavoritesValue(state.route);
+  if (e.target.value === "__custom__") {
+    custom.hidden = false;
+    custom.value = state.ttSource && state.ttSource !== favValue ? state.ttSource : "";
     state.ttSource = custom.value.trim();
+    custom.focus();
   } else {
-    state.ttSource = v; // sentinel (favoritos) o nombre de playlist real
+    custom.hidden = true;
     custom.value = "";
+    state.ttSource = favValue;
   }
   updateDock();
 });
@@ -535,7 +603,7 @@ $("ttTargetSelect").addEventListener("change", (e) => {
     state.ttTargetMode = "existing";
     state.ttTargetName = v;
   }
-  $("nameBlock").hidden = !(REAL && state.ttTargetMode === "new");
+  $("nameBlock").hidden = state.ttTargetMode !== "new";
   updateTtTargetHint();
   updateDock();
 });

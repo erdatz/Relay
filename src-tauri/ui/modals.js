@@ -126,7 +126,7 @@ function setYtOAuthBusy(busy) {
 async function startYtOAuth() {
   if (ytOAuthBusy) return;
   setYtOAuthBusy(true);
-  setYtSetupStatus("Se abrió tu navegador. Elegí una cuenta y autorizá el acceso de solo lectura.", "busy");
+  setYtSetupStatus("Se abrió tu navegador. Elige una cuenta y autoriza el acceso de solo lectura.", "busy");
 
   let res;
   try {
@@ -176,7 +176,7 @@ async function saveYtSetup() {
   // recalcular el SAPISIDHASH (sapisid_from_cookie); sin él la sesión falla
   // en el backend con un mensaje confuso.
   if (!YtSetup.isYtAuthCookie(cookieValue)) {
-    setYtSetupStatus("Esa cookie no parece de una sesión autenticada de YouTube (falta __Secure-3PAPISID). Revisá que estés logueado en YouTube Music y copiá el valor de una petición a music.youtube.com/youtubei.", "error");
+    setYtSetupStatus("Esa cookie no parece de una sesión autenticada de YouTube (falta __Secure-3PAPISID). Revisa que tengas la sesión iniciada en YouTube Music y copia el valor de una petición a music.youtube.com/youtubei.", "error");
     return;
   }
   // X-Goog-AuthUser va fijo en 0 (cuenta única; ytmusicapi solo exige que el
@@ -255,6 +255,7 @@ function openSpotifySetupModal(onSaved) {
   const panel = $("spotifySetupPanel");
   $("spotifyClientIdInput").value = "";
   $("spotifyClientSecretInput").value = "";
+  $("spotifyClientSecretInput").type = "password";
   $("spotifyUsernameInput").value = (envState && envState.spotifyUsername) || "";
   $("btnSpotifySetupSave").disabled = true;
   setSpotifySetupStatus("");
@@ -331,6 +332,40 @@ $("btnSpotifySetupOpen").addEventListener("click", () => {
     window.open("https://developer.spotify.com/dashboard", "_blank");
   }
 });
+
+/* Copiar Redirect URI de Spotify con 1 clic */
+const copyRedirectBtn = $("btnCopyRedirectUri");
+if (copyRedirectBtn) {
+  copyRedirectBtn.addEventListener("click", async () => {
+    const uriEl = $("spotifyRedirectUri");
+    const uri = uriEl ? uriEl.textContent.trim() : "http://127.0.0.1:8888/callback";
+    try {
+      await navigator.clipboard.writeText(uri);
+      const prev = copyRedirectBtn.textContent;
+      copyRedirectBtn.textContent = "¡Copiado!";
+      copyRedirectBtn.classList.add("btn--copied");
+      setTimeout(() => {
+        copyRedirectBtn.textContent = prev;
+        copyRedirectBtn.classList.remove("btn--copied");
+      }, 2000);
+    } catch {
+      // fallback si clipboard API no está permitida
+    }
+  });
+}
+
+/* Mostrar/ocultar Client Secret */
+const toggleSecretBtn = $("btnToggleSecret");
+if (toggleSecretBtn) {
+  toggleSecretBtn.addEventListener("click", () => {
+    const input = $("spotifyClientSecretInput");
+    if (!input) return;
+    const isPassword = input.type === "password";
+    input.type = isPassword ? "text" : "password";
+    toggleSecretBtn.setAttribute("aria-pressed", String(isPassword));
+  });
+}
+
 $("spotifySetupPanel").addEventListener("keydown", (event) => {
   if (event.key === "Escape") {
     closeSpotifySetupModal();

@@ -67,12 +67,22 @@ function selectRoute(route) {
   show("cardSpotifySource", needs("spotifySource"));
   show("cardSpotifyTarget", needs("spotifyTarget"));
 
-  $("chipSpotify").hidden = route !== "st" && route !== "sy" && route !== "ts" && route !== "ys";
-  $("chipYouTube").hidden = route !== "yt" && route !== "ys" && route !== "ty" && route !== "sy";
-  $("chipTidal").hidden = route !== "st" && route !== "yt" && route !== "ts" && route !== "ty";
+  // Posiciona las tarjetas origen y destino en el grid horizontal
+  meta.connect.forEach((name, idx) => {
+    const s = SERVICES[name];
+    if (s && $(s.card)) {
+      $(s.card).style.gridColumn = idx === 0 ? "1" : "3";
+      $(s.card).style.gridRow = "1";
+    }
+  });
 
-  const twoAccounts = route === "tt" || route === "ss";
-  $("connectGrid").classList.toggle("connect-grid--single", twoAccounts);
+  const sub = document.querySelector(".titlebar__sub");
+  if (sub) sub.textContent = meta.label;
+
+  $("chipSpotify").hidden = !meta.connect.includes("spotify") && !meta.connect.includes("spotifySource");
+  $("chipYouTube").hidden = !meta.connect.includes("ytmusic");
+  $("chipTidal").hidden = !meta.connect.includes("tidal") && !meta.connect.includes("tidalSource");
+
   $("connectSub").textContent = meta.connectSub;
   $("stepperLabel2").textContent = meta.step2;
 
@@ -190,9 +200,15 @@ function updateDock() {
   const back = $("btnBack");
   const next = $("btnNext");
   const hint = $("dockHint");
-  // F2a: el preview (analyze) solo vive en la pantalla de selección.
+  // F2a: el preview (analyze) solo vive en la pantalla de selección para la ruta yt real.
   const analyzeBtn = $("btnAnalyze");
-  if (analyzeBtn) analyzeBtn.hidden = state.step !== 2;
+  const isYtPreview = state.step === 2 && REAL && state.route === "yt";
+  if (analyzeBtn) {
+    analyzeBtn.hidden = !isYtPreview;
+    if (isYtPreview) {
+      analyzeBtn.disabled = state.selected.size === 0;
+    }
+  }
 
   if (state.step === 1) {
     back.hidden = true;
@@ -239,11 +255,6 @@ function updateDock() {
       hint.textContent = state.selected.size
         ? `${state.selected.size} playlists seleccionadas`
         : "Elige al menos una playlist";
-      // F2a: el preview (analyze) solo aplica a la ruta yt real.
-      if (analyzeBtn) {
-        analyzeBtn.hidden = !(REAL && state.route === "yt");
-        analyzeBtn.disabled = state.selected.size === 0;
-      }
     }
   } else if (state.step === 3) {
     // Durante la sync no hay "Volver" destructivo: la pantalla tiene su

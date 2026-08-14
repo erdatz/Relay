@@ -47,7 +47,7 @@
       const value = String(raw || "").trim();
       if (!value) return `El campo ${field} está vacío.`;
       if (PLACEHOLDERS.has(value)) {
-        return `El campo ${field} usa el valor de ejemplo. Pegá las credenciales reales de tu app de Spotify.`;
+        return `El campo ${field} usa el valor de ejemplo. Pega las credenciales reales de tu app de Spotify.`;
       }
       if (UNSAFE.test(value)) {
         return `El campo ${field} tiene caracteres no válidos.`;

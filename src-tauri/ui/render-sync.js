@@ -69,6 +69,7 @@ function updateRealStats() {
   );
   $("statMatched").textContent = String(s.matched);
   $("statMissing").textContent = String(s.not_found);
+  $("statMissing").classList.toggle("stat__value--warn", s.not_found > 0);
   $("statRate").textContent = s.rate ? s.rate.toFixed(1) + "/s" : "—";
 }
 
@@ -94,6 +95,7 @@ async function startSyncReal(route) {
   $("ring").classList.remove("is-warn");
   $("statMatched").textContent = "0";
   $("statMissing").textContent = "0";
+  $("statMissing").classList.remove("stat__value--warn");
   $("statRate").textContent = "—";
   $("tidalGuard").hidden = true;
   $("tidalGuard").dataset.state = "active";
@@ -245,6 +247,7 @@ function startSyncDemo() {
   $("ringBar").style.strokeDashoffset = String(RING_C);
   $("statMatched").textContent = "0";
   $("statMissing").textContent = "0";
+  $("statMissing").classList.remove("stat__value--warn");
   $("statRate").textContent = "0/s";
   $("syncLog").innerHTML = "";
   setLogExpanded(false);
@@ -279,6 +282,7 @@ function startSyncDemo() {
     $("ringBar").style.strokeDashoffset = String(RING_C * (1 - processed / total));
     $("statMatched").textContent = String(matched);
     $("statMissing").textContent = String(missing);
+    $("statMissing").classList.toggle("stat__value--warn", missing > 0);
     $("statRate").textContent = speed + "/s";
 
     const milestones = route === "tt"

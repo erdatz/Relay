@@ -330,7 +330,7 @@
         </div>
         <div class="reimport__row">
           <input type="text" id="shareFavoritesName" class="input input--sm" placeholder="Nombre de la playlist" value="Mis favoritos" aria-label="Nombre de la playlist para compartir">
-          <button class="btn btn--primary btn--sm" id="btnShareFavorites" type="button">Crear playlist</button>
+          <button class="btn btn--secondary btn--sm" id="btnShareFavorites" type="button">Crear playlist</button>
         </div>
       </div>
 
@@ -371,12 +371,27 @@
         <p class="field-hint field-hint--error" id="stUriError" hidden>Ese enlace no parece una playlist de Spotify.</p>
       </div>
 
-      <div class="selection-summary" id="selectionSummary" aria-live="polite">
-        <strong id="selectionSummaryTitle">Alcance seleccionado</strong>
-        <span id="selectionSummaryText">0 playlists · 0 canciones</span>
-      </div>
-
       <div class="select-tools" id="selectTools">
+        <div class="selection-header" id="selectionHeader">
+          <div class="selection-summary" id="selectionSummary" aria-live="polite">
+            <strong id="selectionSummaryTitle">Alcance seleccionado</strong>
+            <span id="selectionSummaryText">0 playlists · 0 canciones</span>
+          </div>
+          <div class="selection-controls" id="selectionControls">
+            <div class="playlist-search-wrap" id="playlistSearchWrap" hidden>
+              <svg class="search-icon" width="14" height="14" viewBox="0 0 16 16" fill="none" aria-hidden="true">
+                <circle cx="7" cy="7" r="5" stroke="currentColor" stroke-width="1.4"/>
+                <path d="m11 11 3.5 3.5" stroke="currentColor" stroke-width="1.4" stroke-linecap="round"/>
+              </svg>
+              <input class="playlist-search" id="playlistSearchInput" type="text" placeholder="Buscar playlist…" aria-label="Buscar playlist por nombre" spellcheck="false" autocomplete="off">
+            </div>
+            <div class="select-tools__actions" id="selectActions" hidden>
+              <button class="link-btn" id="btnSelectAll" type="button">Seleccionar todo</button>
+              <button class="link-btn" id="btnSelectNone" type="button">Ninguna</button>
+            </div>
+          </div>
+        </div>
+
         <div class="playlist-error" id="playlistError" hidden role="alert">
           <p>No se pudieron cargar tus playlists.</p>
           <button class="btn btn--secondary btn--sm" id="btnRetryPlaylists" type="button">Reintentar</button>
@@ -385,6 +400,9 @@
           <p>No tienes playlists disponibles en esta cuenta.</p>
           <span>Vuelve a conectar la cuenta si esperabas encontrar alguna.</span>
         </div>
+        <div class="playlist-empty--filtered" id="playlistSearchEmpty" hidden>
+          <p>No se encontraron playlists que coincidan con la búsqueda.</p>
+        </div>
         <div class="skeleton" id="playlistSkeleton" aria-hidden="true">
           <div class="skeleton__row"></div>
           <div class="skeleton__row"></div>
@@ -392,10 +410,6 @@
           <div class="skeleton__row"></div>
         </div>
         <ul class="playlist-list" id="playlistList" hidden></ul>
-        <div class="select-tools__actions" id="selectActions" hidden>
-          <button class="link-btn" id="btnSelectAll">Seleccionar todo</button>
-          <button class="link-btn" id="btnSelectNone">Ninguna</button>
-        </div>
       </div>
     </section>
 
@@ -469,19 +483,19 @@
           <ol class="yt-setup__steps">
             <li class="yt-setup__row">
               <div class="yt-setup__step-text">
-                <p class="yt-setup__step-title">Abrí YouTube Music e iniciá sesión</p>
-                <p class="yt-setup__step-hint">Luego abrí F12 → Network y recargá la página.</p>
+                <p class="yt-setup__step-title">Abre YouTube Music e inicia sesión</p>
+                <p class="yt-setup__step-hint">Luego abre F12 → Red (Network) y recarga la página.</p>
               </div>
               <button class="btn btn--secondary btn--sm" id="btnYtSetupOpen" type="button">Abrir YouTube Music</button>
             </li>
             <li>
-              <p class="yt-setup__step-title">Copiá la cookie de una petición a <code>music.youtube.com/youtubei</code></p>
-              <p class="yt-setup__step-hint">En Headers, buscá <code>cookie</code>, hacé clic derecho y elegí Copy value.</p>
+              <p class="yt-setup__step-title">Copia la cookie de una petición a <code>music.youtube.com/youtubei</code></p>
+              <p class="yt-setup__step-hint">En Headers, busca <code>cookie</code>, haz clic derecho y elige Copy value.</p>
             </li>
             <li>
-              <label class="yt-setup__label" for="ytCookieInput">Pegá la cookie</label>
-              <textarea class="yt-setup__textarea" id="ytCookieInput" rows="4" spellcheck="false" aria-label="Cookie de YouTube" placeholder="__Secure-3PAPISID=...; SID=...; HSID=..."></textarea>
-              <p class="yt-setup__field-hint">También podés pegar el bloque completo de Request Headers.</p>
+              <label class="yt-setup__label" for="ytCookieInput">Pega la cookie</label>
+              <textarea class="yt-setup__textarea" id="ytCookieInput" rows="3" spellcheck="false" aria-label="Cookie de YouTube" placeholder="__Secure-3PAPISID=...; SID=...; HSID=..."></textarea>
+              <p class="yt-setup__field-hint">También puedes pegar el bloque completo de Request Headers.</p>
               <div class="yt-setup__save-row">
                 <button class="btn btn--primary" id="btnYtSetupSave" type="button" disabled>Guardar conexión manual</button>
               </div>
@@ -497,32 +511,43 @@
       <div class="review-panel__head">
         <div>
           <p class="yt-setup__eyebrow">Configuración de Spotify</p>
-          <h2 id="spotifySetupTitle">Conectá tu app de Spotify</h2>
+          <h2 id="spotifySetupTitle">Conecta tu app de Spotify</h2>
         </div>
         <button class="review-panel__close" id="btnSpotifySetupClose" type="button" aria-label="Cerrar la configuración">Cerrar</button>
       </div>
 
-      <p class="spotify-setup__intro">Relay necesita las credenciales de una app de Spotify para autorizar la conexión. Creala una sola vez y pegá sus datos acá — no tenés que tocar ningún archivo.</p>
+      <p class="spotify-setup__intro">Relay necesita las credenciales de una app de Spotify para autorizar la conexión. Créala una sola vez y pega sus datos aquí — no tienes que editar ningún archivo.</p>
 
       <ol class="yt-setup__steps">
         <li class="yt-setup__row">
           <div class="yt-setup__step-text">
-            <p class="yt-setup__step-title">Creá la app</p>
+            <p class="yt-setup__step-title">Crea la app</p>
             <p class="yt-setup__step-hint">En el dashboard, botón <em>Create app</em>. El nombre y la descripción son libres.</p>
           </div>
           <button class="btn btn--secondary btn--sm" id="btnSpotifySetupOpen" type="button">Abrir developer.spotify.com</button>
         </li>
         <li>
-          <p class="yt-setup__step-title">Registrá el redirect URI</p>
-          <p class="yt-setup__step-hint">En <em>Edit settings</em> de la app, pegá exactamente esta dirección:</p>
-          <p class="spotify-setup__redirect"><code>http://127.0.0.1:8888/callback</code></p>
+          <p class="yt-setup__step-title">Registra la URI de redirección</p>
+          <p class="yt-setup__step-hint">En <em>Edit settings</em> de la app, pega exactamente esta dirección:</p>
+          <div class="spotify-setup__redirect-row">
+            <p class="spotify-setup__redirect"><code id="spotifyRedirectUri">http://127.0.0.1:8888/callback</code></p>
+            <button class="btn btn--secondary btn--sm" id="btnCopyRedirectUri" type="button" title="Copiar URI al portapapeles">Copiar</button>
+          </div>
         </li>
         <li>
           <div class="spotify-setup__fields">
             <label class="yt-setup__label" for="spotifyClientIdInput">Client ID</label>
             <input class="spotify-setup__input" id="spotifyClientIdInput" type="text" spellcheck="false" autocomplete="off" placeholder="32 caracteres alfanuméricos" aria-label="Client ID de la app de Spotify" />
             <label class="yt-setup__label" for="spotifyClientSecretInput">Client Secret</label>
-            <input class="spotify-setup__input" id="spotifyClientSecretInput" type="password" spellcheck="false" autocomplete="off" placeholder="Se muestra una sola vez en el dashboard" aria-label="Client Secret de la app de Spotify" />
+            <div class="input-toggle-wrap">
+              <input class="spotify-setup__input" id="spotifyClientSecretInput" type="password" spellcheck="false" autocomplete="off" placeholder="Se muestra una sola vez en el dashboard" aria-label="Client Secret de la app de Spotify" />
+              <button class="input-toggle-btn" id="btnToggleSecret" type="button" aria-label="Mostrar u ocultar Client Secret" title="Mostrar u ocultar">
+                <svg id="iconSecretEye" width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round">
+                  <path d="M1 12s4-8 11-8 11 8 11 8-4 8-11 8-11-8-11-8z"/>
+                  <circle cx="12" cy="12" r="3"/>
+                </svg>
+              </button>
+            </div>
             <label class="yt-setup__label" for="spotifyUsernameInput">Usuario de Spotify</label>
             <input class="spotify-setup__input" id="spotifyUsernameInput" type="text" spellcheck="false" autocomplete="off" placeholder="tu-usuario (sin @)" aria-label="Usuario de Spotify" />
           </div>
@@ -562,7 +587,7 @@
             <span class="stat__label">Encontradas</span>
           </div>
           <div class="stat">
-            <span class="stat__value stat__value--warn" id="statMissing">0</span>
+            <span class="stat__value" id="statMissing">0</span>
             <span class="stat__label">No encontradas</span>
           </div>
           <div class="stat">
