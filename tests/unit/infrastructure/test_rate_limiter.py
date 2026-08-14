@@ -63,3 +63,35 @@ def test_async_rate_limiter_caps_bucket_at_max_concurrency():
                 await asyncio.wait_for(limiter.acquire(), timeout=1.0)
 
     asyncio.run(_go())
+
+
+def test_rate_limiter_call_executes_function():
+    """``call()`` is the async governor interface shared with the adaptive governor."""
+
+    async def _go():
+        limiter = AsyncRateLimiter(max_concurrency=1, rate_limit=100)
+        result = await limiter.call(lambda: "ok")
+        assert result == "ok"
+
+    asyncio.run(_go())
+
+
+def test_rate_limiter_call_awaits_async_functions():
+    async def _async_fn():
+        await asyncio.sleep(0)
+        return "async-ok"
+
+    async def _go():
+        limiter = AsyncRateLimiter(max_concurrency=1, rate_limit=100)
+        result = await limiter.call(_async_fn)
+        assert result == "async-ok"
+
+    asyncio.run(_go())
+
+
+def test_null_rate_limiter_call_executes_function():
+    async def _go():
+        result = await NullRateLimiter().call(lambda: "direct")
+        assert result == "direct"
+
+    asyncio.run(_go())

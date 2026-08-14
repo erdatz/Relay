@@ -8,26 +8,26 @@ cooldown/recovery state.
 
 from __future__ import annotations
 
+import asyncio
 import logging
 import math
 import random
 import threading
 import time
 from collections.abc import Callable
-from email.utils import parsedate_to_datetime
 from typing import Any, ParamSpec, TypeVar
 
 import requests
 from tidalapi.exceptions import TooManyRequests
 
-__all__ = ["AdaptiveRequestGovernor"]
+from .request_errors import is_retryable_request_error, retry_after_seconds
+
+__all__ = ["AdaptiveRequestGovernor", "AsyncGovernor"]
 
 log = logging.getLogger(__name__)
 
 P = ParamSpec("P")
 R = TypeVar("R")
-
-_RETRYABLE_HTTP_STATUS = frozenset({429, 500, 502, 503, 504})
 
 
 class AdaptiveRequestGovernor:
@@ -127,31 +127,9 @@ class AdaptiveRequestGovernor:
                 )
                 self._successes_since_limit = 0
 
-    def _retry_after(self, error: Exception) -> float:
-        value = getattr(error, "retry_after", None)
-        if value is None:
-            response = getattr(error, "response", None)
-            headers = getattr(response, "headers", None)
-            value = headers.get("Retry-After") if headers else None
-        try:
-            return float(value)
-        except (TypeError, ValueError):
-            try:
-                retry_at = parsedate_to_datetime(str(value)).timestamp()
-            except (TypeError, ValueError, OverflowError):
-                return -1.0
-            return max(0.0, retry_at - self._wall_clock())
-
-    @staticmethod
-    def _is_retryable_request_error(error: requests.RequestException) -> bool:
-        response = getattr(error, "response", None)
-        if response is None:
-            return True
-        return response.status_code in _RETRYABLE_HTTP_STATUS
-
     def _retry_delay(self, error: Exception, attempt: int) -> float:
-        retry_after = self._retry_after(error)
-        if retry_after > 0:
+        retry_after = retry_after_seconds(error, wall_clock=self._wall_clock)
+        if retry_after is not None and retry_after > 0:
             # Retry-After is an upstream instruction and must not be truncated
             # by the fallback exponential-backoff ceiling.
             return retry_after + max(0.0, self._jitter(retry_after))
@@ -212,7 +190,7 @@ class AdaptiveRequestGovernor:
                         self._retries += 1
                     continue
                 except requests.RequestException as error:
-                    if not self._is_retryable_request_error(error):
+                    if not is_retryable_request_error(error):
                         raise
                     response = getattr(error, "response", None)
                     if response is not None and response.status_code == 429:
@@ -243,3 +221,23 @@ class AdaptiveRequestGovernor:
                 "circuit_rejections": self._circuit_rejections,
                 "retries": self._retries,
             }
+
+
+class AsyncGovernor:
+    """Async facade over :class:`AdaptiveRequestGovernor`.
+
+    The sync governor is thread-safe and handles retries / circuit-breaking
+    internally; this adapter lets async callers (the service layer) use it
+    through the same ``await governor.call(...)`` interface as the async
+    rate limiter (:class:`~spotify_to_tidal.infrastructure.rate_limiter.
+    AsyncRateLimiter`). ``governor`` keeps the wrapped instance reachable
+    so sync consumers (e.g. the provider write helpers) can unwrap it.
+    """
+
+    def __init__(self, governor: AdaptiveRequestGovernor) -> None:
+        self.governor = governor
+
+    async def call(
+        self, function: Callable[P, R], *args: P.args, **kwargs: P.kwargs
+    ) -> R:
+        return await asyncio.to_thread(self.governor.call, function, *args, **kwargs)

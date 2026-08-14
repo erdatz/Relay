@@ -27,6 +27,7 @@ from ..providers.tidal import (
     get_all_playlists,
     get_all_playlist_tracks,
 )
+from .pipeline import BatchCancelled, run_governed_batch
 from .protocols import TidalSession
 from .tidal_destination import (
     add_missing_tracks,
@@ -248,24 +249,29 @@ async def copy_tidal_playlist_between_accounts(
                 "failed": [],
             }
         log.info("Copying %d tracks to target favorites...", len(new_ids))
-        matched = 0
-        not_found = 0
-        cancelled = False
-        for idx, tid in enumerate(
-            tqdm(new_ids, desc="Adding new tracks to target favorites")
-        ):
-            if cancel_check is not None and idx % 50 == 0 and cancel_check():
-                cancelled = True
-                break
-            try:
-                await repeat_on_request_error(
-                    asyncio.to_thread,
-                    target_session.user.favorites.add_track,
-                    tid,
-                )
-                matched += 1
-            except Exception as e:  # noqa: BLE001
+        state = {"matched": 0, "not_found": 0}
+        bar = tqdm(total=len(new_ids), desc="Adding new tracks to target favorites")
+        cancel_checks = {"n": 0}
+
+        def _cancel() -> bool:
+            # D3: consult the caller's check at most every 50 tracks (the
+            # batch consults once per scheduled item).
+            cancel_checks["n"] += 1
+            if (cancel_checks["n"] - 1) % 50 != 0:
+                return False
+            return cancel_check() if cancel_check is not None else False
+
+        async def _add_one(tid: int, limiter) -> None:
+            await repeat_on_request_error(
+                asyncio.to_thread,
+                target_session.user.favorites.add_track,
+                tid,
+            )
+
+        def _on_result(idx: int, result, done: int) -> None:
+            if isinstance(result, BaseException):
                 # Retries exhausted: only now count it as not found.
+                tid = new_ids[idx]
                 failed_tids.append(tid)
                 track = source_by_id.get(tid)
                 if track is not None:
@@ -277,10 +283,29 @@ async def copy_tidal_playlist_between_accounts(
                     label = f"{track.name} - {artists}"
                 else:
                     label = str(tid)
-                log.warning("Track %s (%s) not added after retries: %s", tid, label, e)
-                not_found += 1
-            if (idx + 1) % 10 == 0 or idx + 1 == len(new_ids):
-                emit_progress(matched, len(new_ids), not_found)
+                log.warning(
+                    "Track %s (%s) not added after retries: %s", tid, label, result
+                )
+                state["not_found"] += 1
+            else:
+                state["matched"] += 1
+            bar.n = done
+            bar.refresh()
+            if done % 10 == 0 or done == len(new_ids):
+                emit_progress(state["matched"], len(new_ids), state["not_found"])
+
+        results = await run_governed_batch(
+            new_ids,
+            _add_one,
+            max_concurrency=1,
+            rate_limit=None,
+            on_result=_on_result,
+            cancel_check=_cancel,
+        )
+        bar.close()
+        cancelled = any(isinstance(r, BatchCancelled) for r in results)
+        matched = state["matched"]
+        not_found = state["not_found"]
         _report_failed_tracks(_track_details(source_tracks, failed_tids), destination_name)
         log.info("Done copying tracks to target favorites.")
         return {

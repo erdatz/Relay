@@ -19,6 +19,7 @@ from __future__ import annotations
 from difflib import SequenceMatcher
 from typing import Any, Sequence, Set
 
+from .config import DEFAULT_MATCHING_CONFIG, MatchingConfig
 from .text import canonicalize_text, compact_text, fuzzy_ratio, simple
 
 __all__ = [
@@ -63,7 +64,11 @@ def duration_match(tidal_track: Any, spotify_track: dict, tolerance: float = 2) 
     return abs(tidal_duration - spotify_duration / 1000) < tolerance
 
 
-def name_match(tidal_track: Any, spotify_track: dict) -> bool:
+def name_match(
+    tidal_track: Any,
+    spotify_track: dict,
+    config: MatchingConfig = DEFAULT_MATCHING_CONFIG,
+) -> bool:
     """Strict-but-tolerant title comparison.
 
     * Rejects cross-contamination of ``instrumental``, ``acapella`` and
@@ -117,7 +122,7 @@ def name_match(tidal_track: Any, spotify_track: dict) -> bool:
     if compact_text(spotify_name) in compact_text(tidal_name):
         return True
 
-    return fuzzy_ratio(spotify_name, tidal_name) >= 0.72
+    return fuzzy_ratio(spotify_name, tidal_name) >= config.name_fuzzy_threshold
 
 
 def _split_artist_name(artist: str) -> list[str]:
@@ -146,8 +151,13 @@ def _artist_tokens(names: Sequence[str]) -> Set[str]:
     return canon | compact
 
 
-def artist_match(tidal: Any, spotify: dict) -> bool:
-    """Token-based artist comparison with a fuzzy fallback (≥ 0.82)."""
+def artist_match(
+    tidal: Any,
+    spotify: dict,
+    config: MatchingConfig = DEFAULT_MATCHING_CONFIG,
+) -> bool:
+    """Token-based artist comparison with a fuzzy fallback
+    (≥ ``config.artist_fuzzy_threshold``)."""
     tidal_names: list[str] = []
     for artist in tidal.artists:
         tidal_names.extend(_split_artist_name(artist.name))
@@ -163,7 +173,7 @@ def artist_match(tidal: Any, spotify: dict) -> bool:
 
     for ta in tidal_artists:
         for sa in spotify_artists:
-            if SequenceMatcher(None, ta, sa).ratio() >= 0.82:
+            if SequenceMatcher(None, ta, sa).ratio() >= config.artist_fuzzy_threshold:
                 return True
     return False
 
@@ -171,7 +181,11 @@ def artist_match(tidal: Any, spotify: dict) -> bool:
 # ---------------------------------------------------------------------------
 # Confidence scoring
 # ---------------------------------------------------------------------------
-def match_confidence(tidal_track: Any, spotify_track: dict) -> tuple[float, dict]:
+def match_confidence(
+    tidal_track: Any,
+    spotify_track: dict,
+    config: MatchingConfig = DEFAULT_MATCHING_CONFIG,
+) -> tuple[float, dict]:
     """Return ``(score, details)`` for a Tidal candidate.
 
     A score of 1.0 means ISRC match. The details dict contains the
@@ -195,9 +209,11 @@ def match_confidence(tidal_track: Any, spotify_track: dict) -> tuple[float, dict
         if tidal_duration is not None
         else 0.0
     )
-    strict_name = name_match(tidal_track, spotify_track)
-    strict_artist = artist_match(tidal_track, spotify_track)
-    strict_duration = duration_match(tidal_track, spotify_track, tolerance=4)
+    strict_name = name_match(tidal_track, spotify_track, config)
+    strict_artist = artist_match(tidal_track, spotify_track, config)
+    strict_duration = duration_match(
+        tidal_track, spotify_track, tolerance=config.strict_duration_tolerance_seconds
+    )
     isrc_ok = isrc_match(tidal_track, spotify_track)
 
     if not strict_name:
@@ -205,15 +221,19 @@ def match_confidence(tidal_track: Any, spotify_track: dict) -> tuple[float, dict
         # o un nombre sin relación no puede impulsar una alta confianza:
         # cap bajo el umbral del branch fuzzy. Sin esto, "Song" matchearía
         # "Song (Live)" cuando artista y duración coinciden.
-        name_score = min(name_score, 0.69)
+        name_score = min(name_score, config.unrelated_name_cap)
 
-    score = name_score * 0.45 + artist_score * 0.30 + duration_score * 0.25
+    score = (
+        name_score * config.score_name_weight
+        + artist_score * config.score_artist_weight
+        + duration_score * config.score_duration_weight
+    )
     if strict_name:
-        score += 0.10
+        score += config.strict_name_bonus
     if strict_artist:
-        score += 0.10
+        score += config.strict_artist_bonus
     if strict_duration:
-        score += 0.05
+        score += config.strict_duration_bonus
     if isrc_ok:
         score = 1.0
 
@@ -228,9 +248,13 @@ def match_confidence(tidal_track: Any, spotify_track: dict) -> tuple[float, dict
     }
 
 
-def is_high_confidence_match(tidal_track: Any, spotify_track: dict) -> bool:
+def is_high_confidence_match(
+    tidal_track: Any,
+    spotify_track: dict,
+    config: MatchingConfig = DEFAULT_MATCHING_CONFIG,
+) -> bool:
     """Boolean high-precision policy on top of :func:`match_confidence`."""
-    score, details = match_confidence(tidal_track, spotify_track)
+    score, details = match_confidence(tidal_track, spotify_track, config)
     if details["isrc_ok"]:
         return True
     if (
@@ -240,26 +264,40 @@ def is_high_confidence_match(tidal_track: Any, spotify_track: dict) -> bool:
     ):
         return True
     return (
-        score >= 0.88
-        and details["artist_score"] >= 0.84
-        and details["duration_score"] >= 0.80
-        and details["name_score"] >= 0.70
+        score >= config.high_confidence_score
+        and details["artist_score"] >= config.high_confidence_artist_score
+        and details["duration_score"] >= config.high_confidence_duration_score
+        and details["name_score"] >= config.high_confidence_name_score
     )
 
 
-def match(tidal_track: Any, spotify_track: dict) -> bool:
+def match(
+    tidal_track: Any,
+    spotify_track: dict,
+    config: MatchingConfig = DEFAULT_MATCHING_CONFIG,
+) -> bool:
     """Convenience wrapper used by the matcher cache."""
     if not spotify_track["id"]:
         return False
-    return is_high_confidence_match(tidal_track, spotify_track)
+    return is_high_confidence_match(tidal_track, spotify_track, config)
 
 
-def is_similar_album(spotify_album: dict, tidal_album: Any, threshold: float = 0.6) -> bool:
-    """True if album titles are similar enough AND share at least one artist."""
+def is_similar_album(
+    spotify_album: dict,
+    tidal_album: Any,
+    threshold: float | None = None,
+    config: MatchingConfig = DEFAULT_MATCHING_CONFIG,
+) -> bool:
+    """True if album titles are similar enough AND share at least one artist.
+
+    ``threshold`` overrides ``config.similar_album_ratio`` when given.
+    """
+    if threshold is None:
+        threshold = config.similar_album_ratio
     title_ok = (
         SequenceMatcher(
             None, simple(spotify_album["name"]), simple(tidal_album.name)
         ).ratio()
         >= threshold
     )
-    return title_ok and artist_match(tidal_album, spotify_album)
+    return title_ok and artist_match(tidal_album, spotify_album, config)

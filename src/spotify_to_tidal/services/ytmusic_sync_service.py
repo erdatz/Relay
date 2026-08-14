@@ -12,12 +12,13 @@ and orchestration. Here only the orchestration lives:
 
 Performance
 -----------
-The track loop is fanned out across a thread pool because every
-iteration is dominated by network I/O. A ``ThreadPoolExecutor`` with
-:data:`_ANALYZE_WORKERS` workers turns a 200-track sync from a
-serial 200×(~1.5 s) into something closer to ``ceil(200/workers) × 1.5 s``,
-and the artificial ``time.sleep`` calls of the legacy implementation
-have been removed (the Tidal search itself is the rate-limiting step).
+The track loop is fanned out through the shared pipeline skeleton
+(:func:`services.pipeline.run_thread_batch` with :data:`_ANALYZE_WORKERS`
+workers); every worker is a thread because each iteration is dominated by
+network I/O. That turns a 200-track sync from a serial 200×(~1.5 s) into
+something closer to ``ceil(200/workers) × 1.5 s``, and the artificial
+``time.sleep`` calls of the legacy implementation have been removed (the
+Tidal search itself is the rate-limiting step).
 """
 
 from __future__ import annotations
@@ -25,12 +26,12 @@ from __future__ import annotations
 import asyncio
 import json
 import logging
-from concurrent.futures import ThreadPoolExecutor, as_completed
 from pathlib import Path
 import time
-from typing import TYPE_CHECKING, Callable
+from typing import TYPE_CHECKING, Any, Callable
 
 from ..domain.exports import write_match_csv, write_not_found_txt
+from ..domain.matching.config import DEFAULT_MATCHING_CONFIG, MatchingConfig
 from ..domain.matching.junk_filter import JUNK_PATTERNS, is_junk_title
 from ..domain.matching.ytmusic_tidal import SCORE_THRESHOLD
 from ..domain.models import SyncResult, TrackRecord
@@ -39,7 +40,10 @@ from ..infrastructure.cache import (
     TrackMatchCache,
     get_default_caches,
 )
-from ..infrastructure.adaptive_request_governor import AdaptiveRequestGovernor
+from ..infrastructure.adaptive_request_governor import (
+    AdaptiveRequestGovernor,
+    AsyncGovernor,
+)
 from ..providers.ytmusic import (
     LIKED_SONGS_ID,
     SearchStats,
@@ -51,6 +55,7 @@ from ..providers.ytmusic import (
     yt_duration_ms,
 )
 from ..providers.ytmusic.search import StrategyTelemetry
+from .pipeline import run_thread_batch
 from .protocols import TidalSession, YTMusicSession
 from .tidal_destination import add_missing_tracks, dedupe_ids, find_or_create_playlist
 
@@ -115,6 +120,7 @@ def _process_one_track(
     track_cache: TrackMatchCache | None = None,
     failure_cache: MatchFailureDatabase | None = None,
     request_governor: AdaptiveRequestGovernor | None = None,
+    matching_config: MatchingConfig | None = None,
 ) -> tuple[TrackRecord, bool]:
     """Score a single YT track. Returns ``(record, is_matched)``.
 
@@ -183,6 +189,7 @@ def _process_one_track(
             )
 
     telemetry = StrategyTelemetry()
+    threshold = (matching_config or DEFAULT_MATCHING_CONFIG).yt_score_threshold
     try:
         candidates = search_tidal_candidates(
             tidal_session,
@@ -190,11 +197,12 @@ def _process_one_track(
             telemetry=telemetry,
             stats=stats,
             request_governor=request_governor,
+            score_threshold=threshold,
         )
     except TIDAL_NETWORK_ERRORS as error:
         log.warning("Tidal is temporarily unavailable for %r: %s", yt_title, error)
         return {**base, "reason": "tidal-unavailable"}, False
-    if candidates and candidates[0][0] >= SCORE_THRESHOLD:
+    if candidates and candidates[0][0] >= threshold:
         score, tidal_track = candidates[0]
         artist_obj = getattr(tidal_track, "artist", None)
         if track_cache is not None and yt_id:
@@ -220,7 +228,7 @@ def _process_one_track(
 
     reason = "no-candidates"
     if candidates:
-        reason = f"low-score ({candidates[0][0]:.1f} < {SCORE_THRESHOLD})"
+        reason = f"low-score ({candidates[0][0]:.1f} < {threshold})"
     if failure_cache is not None and yt_id:
         failure_cache.cache_match_failure(yt_id)
     return {**base, "reason": reason}, False
@@ -241,6 +249,7 @@ def analyze_ytmusic_against_tidal(
     track_cache: TrackMatchCache | None = None,
     failure_cache: MatchFailureDatabase | None = None,
     request_governor: AdaptiveRequestGovernor | None = None,
+    matching_config: MatchingConfig | None = None,
 ) -> tuple[list[TrackRecord], list[TrackRecord], SyncResult]:
     """Match every YT Music track against Tidal without creating a playlist.
 
@@ -280,52 +289,58 @@ def analyze_ytmusic_against_tidal(
     # call to search_tidal_candidates (junk-skipped tracks excluded).
     search_stats = SearchStats()
 
-    # Results keyed by playlist index so the final order is deterministic.
-    results: list[tuple[TrackRecord, bool] | None] = [None] * total
+    results: list[tuple[TrackRecord, bool]] = []
 
     if total:
         workers = max_workers or _ANALYZE_WORKERS
-        with ThreadPoolExecutor(max_workers=workers) as pool:
-            future_to_index = {
-                pool.submit(
-                    _process_one_track,
-                    yt_track,
-                    tidal_session,
-                    skip_junk,
-                    stats=search_stats,
-                    track_cache=track_cache,
-                    failure_cache=failure_cache,
-                    request_governor=request_governor,
-                ): idx
-                for idx, yt_track in enumerate(yt_tracks)
+
+        def _error_record(track: dict, exc: BaseException) -> TrackRecord:
+            return {
+                "yt_id": track.get("videoId", ""),
+                "yt_title": track.get("title", "Unknown"),
+                "yt_artists": yt_artist_names(track),
+                "yt_url": (
+                    f"https://music.youtube.com/watch?v={track.get('videoId', '')}"
+                ),
+                "yt_duration": yt_duration_ms(track),
+                "reason": f"error: {exc}",
             }
-            done = 0
-            for fut in as_completed(future_to_index):
-                idx = future_to_index[fut]
-                try:
-                    results[idx] = fut.result()
-                except Exception as e:  # noqa: BLE001
-                    # Never let a single bad track abort the whole sync.
-                    results[idx] = (
-                        {
-                            "yt_id": yt_tracks[idx].get("videoId", ""),
-                            "yt_title": yt_tracks[idx].get("title", "Unknown"),
-                            "yt_artists": yt_artist_names(yt_tracks[idx]),
-                            "yt_url": f"https://music.youtube.com/watch?v={yt_tracks[idx].get('videoId','')}",
-                            "yt_duration": yt_duration_ms(yt_tracks[idx]),
-                            "reason": f"error: {e}",
-                        },
-                        False,
-                    )
-                done += 1
-                if progress_callback:
-                    progress_callback(done, total, results[idx][0])
+
+        def _on_result(idx: int, result: Any, done: int) -> None:
+            if isinstance(result, BaseException):
+                record = _error_record(yt_tracks[idx], result)
+            else:
+                record, _is_matched = result
+            if progress_callback:
+                progress_callback(done, total, record)
+
+        # Fan-out gobernado compartido (services.pipeline, variante síncrona):
+        # mismo orden, aislamiento de errores y callback de progreso por
+        # track que el ThreadPoolExecutor legacy. El scoring/search es
+        # síncrono y el governor adaptativo gobierna cada llamada Tidal.
+        results = run_thread_batch(
+            yt_tracks,
+            lambda track, limiter: _process_one_track(
+                track,
+                tidal_session,
+                skip_junk,
+                stats=search_stats,
+                track_cache=track_cache,
+                failure_cache=failure_cache,
+                request_governor=request_governor,
+                matching_config=matching_config,
+            ),
+            max_workers=workers,
+            on_result=_on_result,
+        )
 
     matched: list[TrackRecord] = []
     not_found: list[TrackRecord] = []
-    for entry in results:
-        if entry is None:
-            continue
+    for idx, entry in enumerate(results):
+        if isinstance(entry, BaseException):
+            # Aislamiento: un track roto no aborta el sync; se reporta
+            # como no encontrado con el error como razón.
+            entry = (_error_record(yt_tracks[idx], entry), False)
         record, is_matched = entry
         (matched if is_matched else not_found).append(record)
 
@@ -369,6 +384,7 @@ def sync_ytmusic_to_tidal_wrapper(
     track_cache: TrackMatchCache | None = None,
     failure_cache: MatchFailureDatabase | None = None,
     request_governor: AdaptiveRequestGovernor | None = None,
+    matching_config: MatchingConfig | None = None,
 ) -> tuple[list[TrackRecord], list[TrackRecord], SyncResult, tidalapi.UserPlaylist]:
     """Sync (sync API). Use :func:`sync_ytmusic_to_tidal` for the async variant.
 
@@ -387,6 +403,7 @@ def sync_ytmusic_to_tidal_wrapper(
             track_cache=track_cache,
             failure_cache=failure_cache,
             request_governor=request_governor,
+            matching_config=matching_config,
         )
     )
 
@@ -402,6 +419,7 @@ async def sync_ytmusic_to_tidal(
     track_cache: TrackMatchCache | None = None,
     failure_cache: MatchFailureDatabase | None = None,
     request_governor: AdaptiveRequestGovernor | None = None,
+    matching_config: MatchingConfig | None = None,
 ) -> tuple[list[TrackRecord], list[TrackRecord], SyncResult, tidalapi.UserPlaylist]:
     """Analyze + create/find Tidal playlist + add matched tracks (dedup-aware)."""
     pl_meta = get_playlist_metadata(yt_session, playlist_id)
@@ -417,6 +435,7 @@ async def sync_ytmusic_to_tidal(
         track_cache=track_cache,
         failure_cache=failure_cache,
         request_governor=request_governor,
+        matching_config=matching_config,
     )
 
     unavailable = int(stats.get("tidal_unavailable", 0))
@@ -430,11 +449,17 @@ async def sync_ytmusic_to_tidal(
         f"Imported from YouTube Music "
         f"({stats['matched']}/{stats['total']} tracks)"
     )
+    # The destination helpers use the async governor interface; the sync
+    # adaptive governor is wrapped so the search pipeline (thread pool)
+    # keeps using it directly and the destination sees the same instance.
+    dest_governor = (
+        AsyncGovernor(request_governor) if request_governor is not None else None
+    )
     target, existing_tracks = await find_or_create_playlist(
         tidal_session,
         target_name,
         description,
-        request_governor=request_governor,
+        request_governor=dest_governor,
         wrap_errors=True,
     )
     existing_track_ids = {t.id for t in existing_tracks}
@@ -446,7 +471,7 @@ async def sync_ytmusic_to_tidal(
         )
         if tidal_ids:
             await add_missing_tracks(
-                target, tidal_ids, request_governor=request_governor
+                target, tidal_ids, request_governor=dest_governor
             )
 
     return matched, not_found, stats, target

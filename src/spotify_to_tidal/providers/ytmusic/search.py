@@ -364,16 +364,19 @@ def search_tidal_candidates(
     telemetry: StrategyTelemetry | None = None,
     stats: SearchStats | None = None,
     request_governor: AdaptiveRequestGovernor | None = None,
+    score_threshold: float | None = None,
 ) -> list[tuple[float, Any]]:
     """Run multiple search strategies and return scored candidates.
 
     Returns ``[(score, tidal_track), …]`` sorted by score descending.
     Each strategy stops adding fallbacks as soon as it finds at least
-    one candidate above :data:`SCORE_THRESHOLD`.
+    one candidate above the threshold — :data:`SCORE_THRESHOLD` by
+    default, or ``score_threshold`` when given.
 
     Pass ``telemetry`` to get per-strategy call counts. Pass ``stats``
     to aggregate them across many calls. Both are no-ops when ``None``.
     """
+    threshold = SCORE_THRESHOLD if score_threshold is None else score_threshold
     yt_title = yt_track.get("title", "")
     yt_artists = yt_artist_names(yt_track) or [""]
     yt_dur = yt_duration_ms(yt_track)
@@ -396,10 +399,10 @@ def search_tidal_candidates(
         before = len(candidates)
 
         def _on_query_result(tracks: list) -> bool:
-            if _max_score() >= SCORE_THRESHOLD:
+            if _max_score() >= threshold:
                 return True
             _score_into(candidates, tracks, ctx)
-            return _max_score() >= SCORE_THRESHOLD
+            return _max_score() >= threshold
 
         # Try the highest-confidence query first. Most clean music metadata
         # resolves here, avoiding an eager fan-out of equivalent variants.
@@ -429,7 +432,7 @@ def search_tidal_candidates(
 
         if telemetry is not None:
             telemetry.strategy_1_2_candidates = max(0, len(candidates) - before)
-        if _max_score() >= SCORE_THRESHOLD:
+        if _max_score() >= threshold:
             if telemetry is not None:
                 telemetry.strategy_1_2_matched = True
             if stats is not None:
@@ -438,7 +441,7 @@ def search_tidal_candidates(
             return sorted(candidates.values(), key=lambda pair: -pair[0])
 
     # --- Strategy 3: title-only fallback (stream, early-exit) ---------------
-    if _max_score() < SCORE_THRESHOLD:
+    if _max_score() < threshold:
         title_queries: list[str] = []
         for q in (clean_title_no_artist, clean_title, yt_title):
             if q and q not in title_queries:
@@ -447,10 +450,10 @@ def search_tidal_candidates(
             before = len(candidates)
 
             def _on_title_result(tracks: list) -> bool:
-                if _max_score() >= SCORE_THRESHOLD:
+                if _max_score() >= threshold:
                     return True
                 _score_into(candidates, tracks, ctx)
-                return _max_score() >= SCORE_THRESHOLD
+                return _max_score() >= threshold
 
             primary, *fallback_queries = title_queries
             if request_governor is None:
@@ -477,7 +480,7 @@ def search_tidal_candidates(
                 telemetry.strategy_3_queries = submitted_queries
             if telemetry is not None:
                 telemetry.strategy_3_candidates = max(0, len(candidates) - before)
-            if _max_score() >= SCORE_THRESHOLD:
+            if _max_score() >= threshold:
                 if telemetry is not None:
                     telemetry.strategy_3_matched = True
                 if stats is not None:
@@ -486,7 +489,7 @@ def search_tidal_candidates(
                 return sorted(candidates.values(), key=lambda pair: -pair[0])
 
     # --- Strategy 4: artist discography fallback ----------------------------
-    if _max_score() < SCORE_THRESHOLD:
+    if _max_score() < threshold:
         for yt_art in yt_artists:
             if not yt_art or yt_art.lower() in _IGNORED_PUBLISHERS:
                 continue
@@ -541,7 +544,7 @@ def search_tidal_candidates(
                     _score_into(candidates, artist_tracks, ctx)
                     if telemetry is not None:
                         telemetry.strategy_4_candidates += max(0, len(candidates) - before)
-                    if _max_score() >= SCORE_THRESHOLD:
+                    if _max_score() >= threshold:
                         if telemetry is not None:
                             telemetry.strategy_4_matched = True
                         if stats is not None:
@@ -586,7 +589,7 @@ def search_tidal_candidates(
                         telemetry.strategy_4_candidates += max(
                             0, len(candidates) - before
                         )
-                    if _max_score() >= SCORE_THRESHOLD:
+                    if _max_score() >= threshold:
                         if telemetry is not None:
                             telemetry.strategy_4_matched = True
                         if stats is not None:

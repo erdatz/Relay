@@ -21,10 +21,11 @@ from __future__ import annotations
 import asyncio
 import logging
 from collections.abc import Callable, Sequence
-from typing import TYPE_CHECKING
+from typing import TYPE_CHECKING, Any
 
-from ..infrastructure.adaptive_request_governor import AdaptiveRequestGovernor
 from ..infrastructure import ndjson
+from ..infrastructure.adaptive_request_governor import AsyncGovernor
+from ..infrastructure.rate_limiter import RequestGovernor
 from ..providers.tidal import (
     add_multiple_tracks_to_playlist,
     clear_tidal_playlist,
@@ -65,46 +66,56 @@ def emit_progress(matched: int, total: int, not_found: int) -> None:
     )
 
 
+async def _governed_call(
+    request_governor: RequestGovernor | None,
+    function: Callable[..., Any],
+    *args: Any,
+    **kwargs: Any,
+) -> Any:
+    """Run a blocking Tidal call, optionally governed.
+
+    ``request_governor`` is the async interface shared by the async rate
+    limiter and the adaptive governor (wrapped in :class:`AsyncGovernor`);
+    ``None`` means an ungoverned direct call. This is the single place
+    where the governed/ungoverned fork lives.
+    """
+    if request_governor is None:
+        return await asyncio.to_thread(function, *args, **kwargs)
+    return await request_governor.call(function, *args, **kwargs)
+
+
 async def _list_playlists(
     tidal_session: TidalSession,
-    request_governor: AdaptiveRequestGovernor | None,
+    request_governor: RequestGovernor | None,
 ) -> list[tidalapi.Playlist]:
     """Every playlist of the user, optionally through the request governor."""
-    if request_governor is None:
-        return await asyncio.to_thread(tidal_session.user.playlists)
-    return await asyncio.to_thread(
-        request_governor.call, tidal_session.user.playlists
-    )
+    return await _governed_call(request_governor, tidal_session.user.playlists)
 
 
 async def _load_existing_tracks(
     playlist: tidalapi.Playlist,
-    request_governor: AdaptiveRequestGovernor | None,
+    request_governor: RequestGovernor | None,
 ) -> list[tidalapi.Track]:
     """Return the track objects already present in ``playlist``.
 
     Without a governor the page-through helper is used (fan-out over the
     collection — the mechanism the sync services have always used); with
-    one, the SDK property goes through ``request_governor.call`` so the
-    rate limiter sees every destination read.
+    one, the SDK property goes through the governor so the rate limiter
+    sees every destination read.
     """
     if request_governor is None:
         return await get_all_playlist_tracks(playlist)
-    return await asyncio.to_thread(request_governor.call, playlist.tracks)
+    return await _governed_call(request_governor, playlist.tracks)
 
 
 async def _create_playlist(
     tidal_session: TidalSession,
     target_name: str,
     description: str | None,
-    request_governor: AdaptiveRequestGovernor | None,
+    request_governor: RequestGovernor | None,
 ) -> tidalapi.Playlist:
-    if request_governor is None:
-        return await asyncio.to_thread(
-            tidal_session.user.create_playlist, target_name, description
-        )
-    return await asyncio.to_thread(
-        request_governor.call,
+    return await _governed_call(
+        request_governor,
         tidal_session.user.create_playlist,
         target_name,
         description,
@@ -116,7 +127,7 @@ async def find_or_create_playlist(
     target_name: str,
     description: str | None = None,
     *,
-    request_governor: AdaptiveRequestGovernor | None = None,
+    request_governor: RequestGovernor | None = None,
     existing_playlists: Sequence[tidalapi.Playlist] | None = None,
     wrap_errors: bool = False,
 ) -> tuple[tidalapi.Playlist, list[tidalapi.Track]]:
@@ -185,11 +196,23 @@ def dedupe_ids(track_ids: Sequence[int], existing_ids: set[int]) -> list[int]:
     return [tid for tid in track_ids if tid not in existing_ids]
 
 
+def _sync_governor(request_governor: RequestGovernor | None) -> Any:
+    """Unwrap an :class:`AsyncGovernor` back to its sync instance.
+
+    The provider write helpers take the sync :class:`AdaptiveRequestGovernor`
+    (they run in a worker thread); adapters wrapping it are unwrapped here
+    so the original instance reaches the provider unchanged.
+    """
+    if isinstance(request_governor, AsyncGovernor):
+        return request_governor.governor
+    return request_governor
+
+
 async def add_missing_tracks(
     playlist: tidalapi.Playlist,
     new_ids: Sequence[int],
     *,
-    request_governor: AdaptiveRequestGovernor | None = None,
+    request_governor: RequestGovernor | None = None,
     cancel_check: Callable[[], bool] | None = None,
     progress_cb: Callable[[int, int, int], None] | None = None,
 ) -> tuple[int, int, bool, list[int]]:
@@ -206,7 +229,7 @@ async def add_missing_tracks(
     if progress_cb is not None:
         kwargs["progress_cb"] = progress_cb
     if request_governor is not None:
-        kwargs["request_governor"] = request_governor
+        kwargs["request_governor"] = _sync_governor(request_governor)
     return await asyncio.to_thread(
         add_multiple_tracks_to_playlist, playlist, list(new_ids), **kwargs
     )

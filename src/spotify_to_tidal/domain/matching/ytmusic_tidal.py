@@ -30,6 +30,7 @@ import re
 from dataclasses import dataclass
 from typing import Any
 
+from .config import DEFAULT_MATCHING_CONFIG
 from .junk_filter import contains_any_junk
 from .text import norm_tokens
 
@@ -50,8 +51,8 @@ __all__ = [
 # Minimum score for a candidate to be considered a match. Tuned
 # conservatively to favour precision over recall; a playlist with many
 # "weird" tracks will land in the not-found list rather than be silently
-# mismatched.
-SCORE_THRESHOLD: float = 6.0
+# mismatched. Tunable via ``MatchingConfig.yt_score_threshold``.
+SCORE_THRESHOLD: float = DEFAULT_MATCHING_CONFIG.yt_score_threshold
 
 _VERSION_KEYWORDS = (
     "feat|ft|featuring|with|official|video|audio|lyrics|lyric|hd|4k|mv|"

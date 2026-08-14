@@ -190,10 +190,14 @@ def test_find_or_create_governs_listing_and_loading(mocker):
     target.tracks.return_value = [_track(1)]
     tidal_session.user.playlists.return_value = [target]
     governor = RecordingGovernor()
+    # The destination takes the async governor interface; sync governors
+    # (like the adaptive one) are wrapped by the caller, as the YT sync
+    # service does in production.
+    async_governor = destination.AsyncGovernor(governor)
 
     playlist, existing_tracks = asyncio.run(
         destination.find_or_create_playlist(
-            tidal_session, "Chill", "desc", request_governor=governor
+            tidal_session, "Chill", "desc", request_governor=async_governor
         )
     )
 

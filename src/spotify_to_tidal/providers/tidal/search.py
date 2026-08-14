@@ -8,6 +8,7 @@ from typing import Any
 
 import tidalapi
 
+from ...domain.matching.config import DEFAULT_MATCHING_CONFIG, MatchingConfig
 from ...domain.matching.spotify_tidal import (
     duration_match,
     is_high_confidence_match,
@@ -28,6 +29,7 @@ async def tidal_search(
     rate_limiter,
     tidal_session: tidalapi.Session,
     failure_cache: MatchFailureDatabase | None = None,
+    matching_config: MatchingConfig | None = None,
 ) -> tidalapi.Track | None:
     """Find the best Tidal match for ``spotify_track``.
 
@@ -40,6 +42,8 @@ async def tidal_search(
 
     The optional :class:`MatchFailureDatabase` is updated on
     success/failure so subsequent runs can skip known dead ends.
+    ``matching_config`` tunes the matching thresholds (defaults when
+    ``None``).
 
     Performance: the Spotify-side derived strings (``simple``,
     ``canonicalize_text``, ``compact_text`` of the track name and
@@ -47,6 +51,7 @@ async def tidal_search(
     closure. The text helpers are also memoised with ``lru_cache`` so
     even cross-track repeats are O(1).
     """
+    cfg = matching_config or DEFAULT_MATCHING_CONFIG
     # Pre-compute everything the inner closures need from the Spotify
     # track — these strings are reused inside every candidate scoring
     # pass below.
@@ -75,7 +80,7 @@ async def tidal_search(
         for album in album_result["albums"]:
             if album.num_tracks >= spotify_track[
                 "track_number"
-            ] and is_similar_album(spotify_track["album"], album):
+            ] and is_similar_album(spotify_track["album"], album, config=cfg):
                 album_tracks = album.tracks()
                 if len(album_tracks) < spotify_track["track_number"]:
                     if len(album_tracks) == album.num_tracks:
@@ -89,7 +94,7 @@ async def tidal_search(
                         )
                     continue
                 track = album_tracks[spotify_track["track_number"] - 1]
-                if match(track, spotify_track):
+                if match(track, spotify_track, config=cfg):
                     if failure_cache:
                         failure_cache.remove_match_failure(sp_id)
                     return track
@@ -123,11 +128,11 @@ async def tidal_search(
                 filtered = candidates
             best, best_score = None, 0.0
             for t in filtered:
-                score, _ = match_confidence(t, spotify_track)
+                score, _ = match_confidence(t, spotify_track, config=cfg)
                 if score > best_score:
                     best_score = score
                     best = t
-            if best and is_high_confidence_match(best, spotify_track):
+            if best and is_high_confidence_match(best, spotify_track, config=cfg):
                 return best
             return None
 

@@ -5,7 +5,8 @@ from __future__ import annotations
 import asyncio
 import logging
 import time
-from typing import Protocol
+from collections.abc import Callable
+from typing import Any, Protocol
 
 log = logging.getLogger(__name__)
 
@@ -14,11 +15,31 @@ class _RateLimiter(Protocol):
     async def acquire(self) -> None: ...
 
 
+class RequestGovernor(Protocol):
+    """Async call interface shared by every request-governance strategy.
+
+    The async rate limiter (:meth:`AsyncRateLimiter.call`) and the
+    adaptive governor (wrapped in :class:`~spotify_to_tidal.infrastructure.
+    adaptive_request_governor.AsyncGovernor`) both satisfy it, so async
+    callers can govern Tidal calls without forking on the strategy.
+    """
+
+    async def call(self, function: Callable[..., Any], *args: Any, **kwargs: Any) -> Any: ...
+
+
 class NullRateLimiter:
     """No-op rate limiter used by one-shot tools (e.g. reimport script)."""
 
     async def acquire(self) -> None:
         return None
+
+    async def call(
+        self, function: Callable[..., Any], *args: Any, **kwargs: Any
+    ) -> Any:
+        result = function(*args, **kwargs)
+        if asyncio.iscoroutine(result):
+            return await result
+        return result
 
 
 class AsyncRateLimiter:
@@ -62,6 +83,22 @@ class AsyncRateLimiter:
             while self._tokens < 1.0:
                 await self._condition.wait()
             self._tokens -= 1.0
+
+    async def call(
+        self, function: Callable[..., Any], *args: Any, **kwargs: Any
+    ) -> Any:
+        """Pace one call: acquire a permit, then run ``function``.
+
+        Satisfies the :class:`RequestGovernor` interface so async callers
+        can govern a call without knowing which strategy is in use. Both
+        sync functions (the Tidal SDK methods) and coroutine functions
+        are supported.
+        """
+        await self.acquire()
+        result = function(*args, **kwargs)
+        if asyncio.iscoroutine(result):
+            return await result
+        return result
 
     async def _refill(self) -> None:
         t0 = time.monotonic()

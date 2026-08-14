@@ -6,11 +6,10 @@ import logging
 import webbrowser
 from typing import TYPE_CHECKING
 
-import requests
 import tidalapi
 import yaml
-from tidalapi.exceptions import TooManyRequests
 
+from spotify_to_tidal.infrastructure.request_errors import is_retryable_request_error
 from spotify_to_tidal.infrastructure.session_paths import chmod_private, resolve_session_path
 
 if TYPE_CHECKING:
@@ -58,15 +57,8 @@ def open_tidal_session(
             ):
                 return session
         except Exception as e:  # noqa: BLE001
-            if request_governor is not None:
-                if isinstance(e, TooManyRequests):
-                    raise
-                if isinstance(e, requests.RequestException):
-                    response = getattr(e, "response", None)
-                    if response is None or response.status_code in {
-                        429, 500, 502, 503, 504
-                    }:
-                        raise
+            if request_governor is not None and is_retryable_request_error(e):
+                raise
             log.warning("Error loading previous Tidal Session: %s", e)
 
     login, future = tidal_call(session.login_oauth)

@@ -5,6 +5,7 @@ import spotipy
 
 from spotify_to_tidal.providers.spotify.auth import (
     SPOTIFY_SCOPES,
+    SpotifyAuthError,
     open_spotify_session,
 )
 
@@ -42,7 +43,8 @@ def test_open_spotify_session_builds_client_with_oauth(mocker):
     assert session is mock_spotify.return_value
 
 
-def test_open_spotify_session_exits_on_oauth_error(mocker):
+def test_open_spotify_session_raises_on_oauth_error(mocker):
+    """Auth failure raises — the cli/scripts decide whether to exit."""
     mock_oauth = mocker.patch(
         "spotify_to_tidal.providers.spotify.auth.spotipy.SpotifyOAuth", autospec=True
     )
@@ -51,12 +53,14 @@ def test_open_spotify_session_exits_on_oauth_error(mocker):
     )
     mock_exit = mocker.patch("sys.exit")
 
-    open_spotify_session(
-        {
-            "username": "test_user",
-            "client_id": "id",
-            "client_secret": "secret",
-            "redirect_uri": "http://127.0.0.1/",
-        }
-    )
-    mock_exit.assert_called_once()
+    with pytest.raises(SpotifyAuthError) as exc_info:
+        open_spotify_session(
+            {
+                "username": "test_user",
+                "client_id": "id",
+                "client_secret": "secret",
+                "redirect_uri": "http://127.0.0.1/",
+            }
+        )
+    assert "test_user" in str(exc_info.value)
+    mock_exit.assert_not_called()

@@ -3,25 +3,32 @@
 from __future__ import annotations
 
 import logging
-import sys
 
 import spotipy
 
 from spotify_to_tidal.infrastructure.session_paths import chmod_private, resolve_session_path
 
-__all__ = ["SPOTIFY_SCOPES", "open_spotify_session"]
+__all__ = ["SPOTIFY_SCOPES", "SpotifyAuthError", "open_spotify_session"]
 
 log = logging.getLogger(__name__)
 
 SPOTIFY_SCOPES = "playlist-read-private, user-library-read"
 
 
+class SpotifyAuthError(RuntimeError):
+    """Raised when the Spotify OAuth token cannot be obtained.
+
+    The provider never exits the process; the CLI / desktop shell decide
+    how to surface the failure.
+    """
+
+
 def open_spotify_session(config: dict) -> spotipy.Spotify:
     """Build a logged-in :class:`spotipy.Spotify` client.
 
-    ``config`` is the ``spotify:`` section of ``config.yml``. Exits the
-    process on authentication failure — same behaviour as the legacy
-    implementation.
+    ``config`` is the ``spotify:`` section of ``config.yml``. Raises
+    :class:`SpotifyAuthError` on authentication failure — the callers
+    (CLI commands / desktop shell) decide whether to exit.
     """
     cache_path = resolve_session_path(f".cache-{config['username']}")
     credentials_manager = spotipy.SpotifyOAuth(
@@ -37,13 +44,13 @@ def open_spotify_session(config: dict) -> spotipy.Spotify:
     try:
         credentials_manager.get_access_token(as_dict=False)
         chmod_private(cache_path)
-    except spotipy.SpotifyOauthError:
+    except spotipy.SpotifyOauthError as e:
         log.error(
             "Error opening Spotify session; could not get token for username: %s",
             config["username"],
         )
-        sys.exit(
+        raise SpotifyAuthError(
             "Error opening Spotify session; could not get token for username: "
-            "{}".format(config["username"])
-        )
+            f"{config['username']}"
+        ) from e
     return spotipy.Spotify(oauth_manager=credentials_manager)

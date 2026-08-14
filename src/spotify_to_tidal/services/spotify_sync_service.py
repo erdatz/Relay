@@ -15,7 +15,7 @@ from __future__ import annotations
 import asyncio
 import logging
 import sys
-from typing import TYPE_CHECKING, Callable, List, Mapping, Sequence
+from typing import TYPE_CHECKING, Any, Callable, List, Mapping, Sequence
 
 from tqdm import tqdm
 
@@ -41,6 +41,7 @@ from ..providers.tidal import (
     get_tidal_playlists_by_name,
     tidal_search,
 )
+from .pipeline import run_governed_batch
 from .protocols import SpotifySession, TidalSession
 from .tidal_destination import (
     dedupe_ids,
@@ -230,58 +231,35 @@ async def search_new_tracks_on_tidal(
     if not tracks_to_search:
         return
 
-    from tqdm.asyncio import tqdm as atqdm  # local import keeps domain pure
-
     task_description = (
         f"Searching Tidal for {len(tracks_to_search)}/{len(spotify_tracks)} "
         f"tracks in Spotify playlist '{playlist_name}'"
     )
 
-    limiter = AsyncRateLimiter(
-        max_concurrency=config.max_concurrency, rate_limit=config.rate_limit
+    bar = None
+    if progress_cb is None:
+        # Sin callback (CLI interactivo): la barra tqdm actúa como progreso.
+        bar = tqdm(total=len(tracks_to_search), desc=task_description)
+
+        def _tqdm_progress(done: int, total: int) -> None:
+            bar.n = done
+            bar.refresh()
+
+        progress_cb = _tqdm_progress
+
+    # Fan-out gobernado compartido (services.pipeline): mismo contrato
+    # PROGRESS (cada 5 + final) que el pipeline legacy.
+    results = await run_governed_batch(
+        tracks_to_search,
+        lambda t, limiter: repeat_on_request_error(
+            tidal_search, t, limiter, tidal_session, failure_cache
+        ),
+        max_concurrency=config.max_concurrency,
+        rate_limit=config.rate_limit,
+        progress_cb=progress_cb,
     )
-    async with limiter.run():
-        if progress_cb is None:
-            results = await atqdm.gather(
-                *[
-                    repeat_on_request_error(
-                        tidal_search, t, limiter, tidal_session, failure_cache
-                    )
-                    for t in tracks_to_search
-                ],
-                desc=task_description,
-                return_exceptions=True,
-            )
-        else:
-            # Progreso en vivo por track buscado (mismo contrato PROGRESS);
-            # el orden de los resultados se preserva por índice. asyncio.wait
-            # con FIRST_COMPLETED es portable entre 3.10 y 3.14 (el contrato
-            # de as_completed cambió en 3.14: devuelve corrutinas, no tasks).
-            tasks = {
-                asyncio.create_task(
-                    repeat_on_request_error(
-                        tidal_search, t, limiter, tidal_session, failure_cache
-                    )
-                ): idx
-                for idx, t in enumerate(tracks_to_search)
-            }
-            results = [None] * len(tasks)
-            done = 0
-            total = len(tasks)
-            pending = set(tasks)
-            while pending:
-                done_set, pending = await asyncio.wait(
-                    pending, return_when=asyncio.FIRST_COMPLETED
-                )
-                for fut in done_set:
-                    idx = tasks[fut]
-                    try:
-                        results[idx] = fut.result()
-                    except Exception as exc:  # noqa: BLE001
-                        results[idx] = exc
-                    done += 1
-                    if done % 5 == 0 or done == total:
-                        progress_cb(done, total)
+    if bar is not None:
+        bar.close()
 
     # Write outcomes to cache + log file
     not_found_lines: list[str] = []
@@ -433,35 +411,44 @@ async def sync_favorites(
     )
 
     if new_ids:
-        limiter = AsyncRateLimiter(
-            max_concurrency=config.max_concurrency, rate_limit=config.rate_limit
+        state = {"matched": 0, "not_found": 0}
+        bar = tqdm(total=len(new_ids), desc="Adding new tracks to Tidal favorites")
+
+        async def _add_one(tidal_id: int, limiter: AsyncRateLimiter | None) -> None:
+            assert limiter is not None
+            await limiter.acquire()
+            await repeat_on_request_error(
+                asyncio.to_thread,
+                tidal_session.user.favorites.add_track,
+                tidal_id,
+            )
+
+        def _on_result(idx: int, result: Any, done: int) -> None:
+            if isinstance(result, BaseException):
+                # Failed after retries: report and continue; the next
+                # run will retry it (not yet in Tidal favorites).
+                log.error(
+                    "Could not add track %s to Tidal favorites after "
+                    "retries: %s",
+                    new_ids[idx],
+                    result,
+                )
+                state["not_found"] += 1
+            else:
+                state["matched"] += 1
+            bar.n = done
+            bar.refresh()
+            if done % 10 == 0 or done == len(new_ids):
+                emit_progress(state["matched"], len(new_ids), state["not_found"])
+
+        await run_governed_batch(
+            new_ids,
+            _add_one,
+            max_concurrency=config.max_concurrency,
+            rate_limit=config.rate_limit,
+            on_result=_on_result,
         )
-        async with limiter.run():
-            loop_matched = 0
-            loop_not_found = 0
-            for idx, tidal_id in enumerate(
-                tqdm(new_ids, desc="Adding new tracks to Tidal favorites")
-            ):
-                await limiter.acquire()
-                try:
-                    await repeat_on_request_error(
-                        asyncio.to_thread,
-                        tidal_session.user.favorites.add_track,
-                        tidal_id,
-                    )
-                    loop_matched += 1
-                except Exception as e:  # noqa: BLE001
-                    # Failed after retries: report and continue; the next
-                    # run will retry it (not yet in Tidal favorites).
-                    log.error(
-                        "Could not add track %s to Tidal favorites after "
-                        "retries: %s",
-                        tidal_id,
-                        e,
-                    )
-                    loop_not_found += 1
-                if (idx + 1) % 10 == 0 or idx + 1 == len(new_ids):
-                    emit_progress(loop_matched, len(new_ids), loop_not_found)
+        bar.close()
     else:
         log.info("No new tracks to add to Tidal favorites")
 

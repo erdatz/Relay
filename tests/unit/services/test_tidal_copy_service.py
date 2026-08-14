@@ -35,6 +35,21 @@ class _Track:
         self.artists = [_Artist(f"Artist {tid}")]
 
 
+class _TqdmStub:
+    """Neutralise tqdm: iterable calls pass through; total= calls (the
+    pipeline-style bars) become a stub with the bar surface (n/refresh/close)."""
+
+    def __init__(self, total=None):
+        self.total = total
+        self.n = 0
+
+    def refresh(self) -> None:
+        return None
+
+    def close(self) -> None:
+        return None
+
+
 def _patch_provider_helpers(mocker):
     """Neutralise provider I/O helpers the service imports.
 
@@ -45,7 +60,10 @@ def _patch_provider_helpers(mocker):
     mocker.patch("spotify_to_tidal.services.tidal_copy_service.get_all_playlists")
     mocker.patch("spotify_to_tidal.services.tidal_copy_service.get_all_playlist_tracks")
     mocker.patch("spotify_to_tidal.services.tidal_destination.get_all_playlist_tracks")
-    mocker.patch("spotify_to_tidal.services.tidal_copy_service.tqdm", side_effect=lambda *a, **k: a[0])
+    mocker.patch(
+        "spotify_to_tidal.services.tidal_copy_service.tqdm",
+        side_effect=lambda *a, **k: a[0] if a else _TqdmStub(k.get("total")),
+    )
     mocker.patch("spotify_to_tidal.providers.tidal.patches.safe_reparse")
     mocker.patch("spotify_to_tidal.providers.tidal.patches.tqdm", side_effect=lambda *a, **k: a[0])
 
