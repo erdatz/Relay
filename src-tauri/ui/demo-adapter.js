@@ -42,6 +42,9 @@
       ytmusicOAuthStart: () =>
         new Promise((resolve) => setTimeout(() => resolve({ ok: true, label: "Cuenta de prueba" }), oauthDelay)),
       ytmusicOAuthCancel: () => Promise.resolve({ ok: true }),
+      ytmusicLoginStart: () =>
+        new Promise((resolve) => setTimeout(() => resolve({ ok: true, label: "Cuenta de prueba" }), oauthDelay)),
+      ytmusicLoginCancel: () => Promise.resolve({ ok: true }),
       ytmusicSetup: () => Promise.resolve({ ok: true }),
 
       openExternal: (url) => {

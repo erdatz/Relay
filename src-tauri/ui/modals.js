@@ -79,10 +79,12 @@ $("reviewPanel").addEventListener("keydown", (event) => {
 });
 
 /* ---------- Conexión YouTube Music ----------
-   Flujo principal: OAuth de escritorio en el navegador del sistema. La
-   cookie manual queda disponible como compatibilidad avanzada. */
+   Flujo principal: inicio de sesión con Google en una ventana de la propia
+   app (método de zuno: webview + cookie de sesión, acceso completo). La
+   cookie manual y el OAuth de escritorio quedan como opciones avanzadas. */
 let ytSetupBusy = false;
 let ytOAuthBusy = false;
+let ytLoginBusy = false;
 
 function openYtSetupModal() {
   const panel = $("ytSetupPanel");
@@ -90,6 +92,7 @@ function openYtSetupModal() {
   $("btnYtSetupSave").disabled = true;
   $("ytAdvanced").open = false;
   setYtOAuthBusy(false);
+  setYtLoginBusy(false);
   setYtSetupStatus("");
   $("ytSetupBackdrop").hidden = false;
   panel.hidden = false;
@@ -99,7 +102,9 @@ function openYtSetupModal() {
 
 function closeYtSetupModal() {
   if (ytOAuthBusy && REAL) adapter.ytmusicOAuthCancel().catch(() => {});
+  if (ytLoginBusy && REAL) adapter.ytmusicLoginCancel().catch(() => {});
   ytOAuthBusy = false;
+  ytLoginBusy = false;
   $("ytSetupPanel").hidden = true;
   $("ytSetupBackdrop").hidden = true;
   $("btnConnectYouTube").focus();
@@ -121,6 +126,59 @@ function setYtOAuthBusy(busy) {
   button.textContent = busy ? "Esperando confirmación…" : "Continuar con Google";
   $("btnYtOAuthCancel").hidden = !busy;
   $("ytOAuthCard").dataset.busy = String(busy);
+}
+
+function setYtLoginBusy(busy) {
+  ytLoginBusy = busy;
+  const button = $("btnYtLoginStart");
+  button.disabled = busy;
+  button.textContent = busy ? "Esperando confirmación…" : "Iniciar sesión con Google";
+  $("btnYtLoginCancel").hidden = !busy;
+  $("ytLoginCard").dataset.busy = String(busy);
+}
+
+async function startYtWebviewLogin() {
+  if (ytLoginBusy) return;
+  setYtLoginBusy(true);
+  setYtSetupStatus("Se abrió la ventana de Google. Inicia sesión y elige la cuenta.", "busy");
+
+  let res;
+  try {
+    res = await adapter.ytmusicLoginStart();
+  } catch (err) {
+    res = { ok: false, error: err && err.message ? err.message : String(err) };
+  }
+
+  if (res.ok) {
+    setYtSetupStatus("Cuenta conectada. Preparando tu biblioteca…", "ok");
+    try {
+      await refreshEnv();
+    } catch {
+      // El estado visible ya confirma la conexión.
+    }
+    applyEnvToConnect();
+    markConnected("ytmusic", res.label || "Conectado con Google");
+    $("dockHint").textContent = "";
+    setYtLoginBusy(false);
+    setTimeout(closeYtSetupModal, REDUCED ? 0 : 320);
+    return;
+  }
+
+  setYtLoginBusy(false);
+  if (res.cancelled) {
+    setYtSetupStatus("Conexión cancelada. No se guardó ningún acceso.");
+    return;
+  }
+  setYtSetupStatus(res.error || "No se pudo completar la conexión con Google.", "error");
+}
+
+async function cancelYtWebviewLogin() {
+  if (!ytLoginBusy) return;
+  if (REAL) {
+    try { await adapter.ytmusicLoginCancel(); } catch { /* La ventana también se cierra sola. */ }
+  }
+  setYtLoginBusy(false);
+  setYtSetupStatus("Conexión cancelada. No se guardó ningún acceso.");
 }
 
 async function startYtOAuth() {
@@ -220,6 +278,8 @@ $("ytCookieInput").addEventListener("input", (e) => {
 
 $("btnYtOAuthStart").addEventListener("click", startYtOAuth);
 $("btnYtOAuthCancel").addEventListener("click", cancelYtOAuth);
+$("btnYtLoginStart").addEventListener("click", startYtWebviewLogin);
+$("btnYtLoginCancel").addEventListener("click", cancelYtWebviewLogin);
 $("btnYtSetupSave").addEventListener("click", saveYtSetup);
 $("btnYtSetupClose").addEventListener("click", closeYtSetupModal);
 $("ytSetupBackdrop").addEventListener("click", closeYtSetupModal);

@@ -7,7 +7,7 @@ Relay has two parts:
 - **Shell**: Tauri v2 (Rust) desktop app in `src-tauri/` with a vanilla-JS frontend (`src-tauri/ui/`).
 - **Engine**: a Python CLI (`spotify_to_tidal`) in `src/spotify_to_tidal/`, spawned per operation. The frontend talks to it through the `window.relay` contract and the IPC commands in `src-tauri/src/commands.rs`.
 
-Every pair between Spotify, YouTube Music and Tidal is supported (8 routes): Spotify → Tidal, YouTube Music → Tidal, Tidal → Tidal (two accounts), Spotify → Spotify (two accounts), Tidal → Spotify, YouTube Music → Spotify, Tidal → YouTube Music, Spotify → YouTube Music. Routes into YouTube Music require the **manual** (browser-headers) connection — the Google OAuth only grants read access.
+Every pair between Spotify, YouTube Music and Tidal is supported (8 routes): Spotify → Tidal, YouTube Music → Tidal, Tidal → Tidal (two accounts), Spotify → Spotify (two accounts), Tidal → Spotify, YouTube Music → Spotify, Tidal → YouTube Music, Spotify → YouTube Music. Routes into YouTube Music work with the **Google sign-in inside the app** (webview session, full access) or the **manual** browser-headers connection; only the legacy desktop OAuth is read-only.
 
 ---
 
@@ -67,22 +67,35 @@ Optional settings: `sync_playlists` (sync only specific playlists), `excluded_pl
 
 ### YouTube Music (optional)
 
-The desktop app uses the official Google OAuth desktop flow: the user clicks
-**Continue with Google**, chooses an account in the system browser, and returns
-to Relay automatically. Relay only requests read access to YouTube and stores
-the renewable token encrypted with the operating system credential store
-(Rust `keyring`: Credential Manager on Windows, Secret Service on Linux).
+The desktop app's primary connection is **Sign in with Google inside the app**:
+Relay opens a small Google login window (its own storage partition), the user
+picks an account, and Relay harvests the resulting YouTube Music session cookie
+— the same approach used by Zuno / JustAnotherMusicClient. No Google Cloud
+client is needed, and the session has **full access** (read + create/edit
+playlists), so one login covers all eight routes. The session is stored as the
+standard headers file (`0600`) and verified against YouTube Music before the UI
+reports success; the engine keeps it fresh by recomputing `SAPISIDHASH` on
+every request.
 
-Publisher setup (once per distributed app, not once per user):
+Legacy alternatives (under *Opciones avanzadas* in the UI, or the CLI):
 
-1. Enable **YouTube Data API v3** in the Google Cloud project.
-2. Configure the OAuth consent screen and create a **Desktop app** OAuth client.
-3. Download the client JSON as `google-oauth-client.json` in the project root.
-   Packaged builds must copy that file next to the app (the shell checks the project root and the app resources directory).
+- **OAuth de escritorio (read-only)**: the official Google OAuth desktop flow
+  (PKCE + loopback, Rust `keyring`). Only grants read access, so it cannot be
+  used as a destination for `--to-ytmusic-*` routes. Publisher setup:
 
-`google-oauth-client.example.json` documents the expected shape. For local CI
-or development, `RELAY_GOOGLE_CLIENT_ID` and `RELAY_GOOGLE_CLIENT_SECRET` are
-also supported. The real JSON is ignored by Git.
+  1. Enable **YouTube Data API v3** in the Google Cloud project.
+  2. Configure the OAuth consent screen and create a **Desktop app** OAuth client.
+  3. Download the client JSON as `google-oauth-client.json` in the project root.
+     Packaged builds must copy that file next to the app (the shell checks the
+     project root and the app resources directory).
+
+  `google-oauth-client.example.json` documents the expected shape. For local CI
+  or development, `RELAY_GOOGLE_CLIENT_ID` and `RELAY_GOOGLE_CLIENT_SECRET` are
+  also supported. The real JSON is ignored by Git.
+
+- **Conexión manual (browser headers)**: paste a session cookie from
+  DevTools (`--ytmusic-setup` or the UI). Same session mechanics as the
+  in-app sign-in, kept for power users and headless use.
 
 The CLI keeps its existing compatibility methods:
 
@@ -91,11 +104,12 @@ spotify_to_tidal --ytmusic-setup     # browser headers (manual fallback)
 spotify_to_tidal --ytmusic-oauth     # legacy ytmusicapi OAuth
 ```
 
-Coverage note: the official YouTube Data API exposes playlists owned by the
-account and the account's YouTube-wide likes. It does not expose every saved
-album or auto-generated shelf from the YouTube Music app, and likes may include
-non-music videos. Relay keeps the manual `ytmusicapi` connection for users who
-need that broader YouTube Music-specific library surface.
+Coverage note: the legacy OAuth connection (read-only) exposes only what the
+YouTube Data API offers — playlists owned by the account and YouTube-wide
+likes, without every saved album or auto-generated shelf from the YouTube
+Music app. The in-app Google sign-in and the manual connection use
+`ytmusicapi`'s full YouTube Music surface, which is why they are the only
+ones usable as a destination.
 
 ### Tidal rate protection for YouTube imports
 
@@ -192,9 +206,9 @@ spotify_to_tidal --to-ytmusic-source spotify \
   --to-ytmusic-target-name "Road Trip"
 ```
 
-> **YouTube Music as destination** requires the manual browser-headers
-> connection (`--ytmusic-setup` or the desktop app's manual setup): the
-> official Google OAuth only requests read access and cannot create
+> **YouTube Music as destination** needs a session with write access: the
+> in-app Google sign-in (webview) or the manual browser-headers connection.
+> The legacy desktop OAuth only requests read access and cannot create
 > playlists.
 
 ### Reimport not-found tracks
@@ -233,7 +247,11 @@ How the pieces fit together:
 - **Secure token store**: OS credential store via Rust `keyring` — tokens never
   touch the renderer.
 - **Google OAuth Desktop**: implemented in Rust (`src-tauri/src/oauth.rs`, PKCE +
-  loopback on 127.0.0.1); the renderer never receives tokens.
+  loopback on 127.0.0.1); legacy read-only path, requires a publisher client.
+- **YouTube sign-in (webview)**: `src-tauri/src/ytmusic_login.rs` opens a Google
+  login window in its own storage partition and harvests the session cookie
+  (method adapted from Zuno/JustAnotherMusicClient); the session is verified by
+  the engine and stored as the standard headers file — no OAuth client needed.
 - **config.yml**: in dev it lives at the repo root; in a packaged install it
   is created per-user under the app data dir on first run.
 - **Engine selection**: in dev (`debug_assertions`) the shell always uses the
@@ -307,7 +325,7 @@ src/spotify_to_tidal/
 
 | Problem | Fix |
 |---|---|
-| Google connection says OAuth is not configured | Add the publisher-owned `google-oauth-client.json`; end users should never provide it |
+| Legacy OAuth says OAuth is not configured | The in-app Google sign-in needs no client; this row only affects the legacy OAuth option — add the publisher-owned `google-oauth-client.json` |
 | YT Music manual connection returns empty results | Headers expired — reconnect with Google or re-run `--ytmusic-setup` |
 | Tidal reports `Too many requests` during a YouTube import | Relay now cools down and adapts automatically; if it repeats often, set the YouTube-specific limits above to `3` |
 | HTTP 429 from Tidal | Lower `max_concurrency` / `rate_limit` in `config.yml` |

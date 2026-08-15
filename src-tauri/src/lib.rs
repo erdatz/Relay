@@ -11,6 +11,7 @@ pub mod spotify_config;
 pub mod store;
 pub mod sync;
 pub mod tidal;
+pub mod ytmusic_login;
 
 use std::path::PathBuf;
 use std::sync::Arc;
@@ -162,6 +163,8 @@ pub fn run() {
             commands::spotify_configure,
             commands::ytmusic_oauth_start,
             commands::ytmusic_oauth_cancel,
+            commands::ytmusic_login_start,
+            commands::ytmusic_login_cancel,
             commands::ytmusic_setup,
             commands::open_external,
             sync::sync_start,

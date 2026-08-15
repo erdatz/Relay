@@ -22,7 +22,7 @@ use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::Arc;
 
 use serde::{Deserialize, Serialize};
-use tauri::{AppHandle, Emitter, State};
+use tauri::{AppHandle, Emitter, Manager, State};
 use tokio::sync::watch;
 
 use crate::config::{self, EnvContext, EnvSnapshot};
@@ -32,6 +32,7 @@ use crate::python::{ChildHandle, Runner};
 use crate::store::SecureStore;
 use crate::sync::{process_busy, youtube_process_env};
 use crate::tidal;
+use crate::ytmusic_login;
 
 // La fachada re-exporta los comandos de sync (el register_handler de
 // lib.rs los referencia como commands::sync_start / commands::sync_cancel).
@@ -635,6 +636,117 @@ pub async fn ytmusic_oauth_cancel(
     })
 }
 
+// ---------------------------------------------------------------------------
+// ytmusic:login-start / login-cancel (webview de Google, método de zuno)
+// ---------------------------------------------------------------------------
+
+#[tauri::command]
+pub async fn ytmusic_login_start(
+    app: AppHandle,
+    state: State<'_, AppState>,
+) -> Result<OAuthStartResult, String> {
+    Ok(ytmusic_login_start_inner(app, &state).await)
+}
+
+async fn ytmusic_login_start_inner(app: AppHandle, state: &AppState) -> OAuthStartResult {
+    if process_busy(state) {
+        return OAuthStartResult {
+            ok: false,
+            error: Some("Ya hay un proceso en curso".to_string()),
+            cancelled: None,
+            label: None,
+            mode: None,
+            code: None,
+            developer_detail: None,
+        };
+    }
+    if app.get_webview_window(ytmusic_login::YOUTUBE_LOGIN_WINDOW).is_some() {
+        return OAuthStartResult {
+            ok: false,
+            error: Some("Ya hay una conexión de Google en curso".to_string()),
+            cancelled: None,
+            label: None,
+            mode: None,
+            code: None,
+            developer_detail: None,
+        };
+    }
+
+    let cookie = match ytmusic_login::run_login_flow(app.clone()).await {
+        Ok(cookie) => cookie,
+        Err(ytmusic_login::LoginError::Cancelled) => {
+            return OAuthStartResult {
+                ok: false,
+                cancelled: Some(true),
+                label: None,
+                mode: None,
+                error: None,
+                code: None,
+                developer_detail: None,
+            }
+        }
+        Err(e) => {
+            return OAuthStartResult {
+                ok: false,
+                cancelled: None,
+                label: None,
+                mode: None,
+                error: Some(e.message()),
+                code: None,
+                developer_detail: None,
+            }
+        }
+    };
+
+    // La sesión por webview reemplaza cualquier OAuth oficial previo: sin
+    // token en el keyring, el motor usa el headers file como única vía de
+    // autenticación (de lo contrario el token de solo lectura lo sombrearía).
+    if let Err(e) = state.store.remove() {
+        // No es fatal; se reporta para diagnóstico.
+        eprintln!("[relay][warn] no se pudo limpiar el token OAuth previo: {e}");
+    }
+
+    let block = ytmusic_login::headers_block_from_cookie(&cookie);
+    let verified = verify_ytmusic_headers(app, state, block).await;
+    if verified.ok {
+        OAuthStartResult {
+            ok: true,
+            cancelled: None,
+            label: Some("Cuenta de Google".to_string()),
+            mode: Some("manual".to_string()),
+            error: None,
+            code: None,
+            developer_detail: None,
+        }
+    } else {
+        OAuthStartResult {
+            ok: false,
+            cancelled: None,
+            label: None,
+            mode: None,
+            error: verified.error,
+            code: None,
+            developer_detail: verified.detail,
+        }
+    }
+}
+
+#[tauri::command]
+pub async fn ytmusic_login_cancel(app: AppHandle) -> Result<SimpleResult, String> {
+    let closed = app
+        .get_webview_window(ytmusic_login::YOUTUBE_LOGIN_WINDOW)
+        .map(|window| {
+            let _ = window.close();
+            true
+        })
+        .unwrap_or(false);
+    Ok(SimpleResult {
+        ok: closed,
+        error: None,
+        detail: None,
+    })
+}
+
 #[tauri::command]
 pub async fn ytmusic_setup(
     app: AppHandle,
@@ -645,6 +757,18 @@ pub async fn ytmusic_setup(
 }
 
 async fn ytmusic_setup_inner(app: AppHandle, state: &AppState, headers_raw: String) -> SimpleResult {
+    verify_ytmusic_headers(app, state, headers_raw).await
+}
+
+/// Pipeline compartido de la sesión por headers: saneo del bloque, guardado
+/// en `session_dir/ytmusic-headers.txt` y verificación real contra YouTube
+/// Music vía `scripts/ytmusic_browser_setup.py` (contrato `AUTH_OK ytmusic`).
+/// Lo usan la conexión manual y el login por webview.
+async fn verify_ytmusic_headers(
+    app: AppHandle,
+    state: &AppState,
+    headers_raw: String,
+) -> SimpleResult {
     if process_busy(state) {
         return busy_result();
     }

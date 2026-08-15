@@ -60,6 +60,10 @@
       ytmusicOAuthStart: () => invoke("ytmusic_oauth_start"),
       ytmusicOAuthCancel: () => invoke("ytmusic_oauth_cancel"),
 
+      // YouTube: inicio de sesión con Google en webview propio (método zuno)
+      ytmusicLoginStart: () => invoke("ytmusic_login_start"),
+      ytmusicLoginCancel: () => invoke("ytmusic_login_cancel"),
+
       // Compatibilidad avanzada por headers del navegador
       ytmusicSetup: (headersRaw) => invoke("ytmusic_setup", { headersRaw }),
 

@@ -156,7 +156,7 @@ function applyEnvToConnect() {
     state.ytmusicMode = envState.ytmusicMode === "official" ? "official" : "legacy";
     markConnected(
       "ytmusic",
-      envState.ytmusicMode === "official" ? "Conectado con Google" : "Conexión manual"
+      envState.ytmusicMode === "official" ? "Conectado con Google" : "Sesión de Google activa"
     );
   } else {
     state.ytmusicMode = null;
@@ -271,8 +271,9 @@ function initReal() {
 
   Object.keys(SERVICES).forEach((name) => {
     $(SERVICES[name].btn).addEventListener("click", () => {
-      // YouTube usa su flujo OAuth Desktop dedicado; los otros servicios
-      // conservan el bridge genérico de autenticación del CLI.
+      // YouTube usa su flujo de conexión dedicado (login con Google en
+      // webview; cookie manual y OAuth legacy como opciones avanzadas);
+      // los otros servicios conservan el bridge genérico del CLI.
       if (name === "ytmusic") openYtSetupModal();
       else realAuth(name);
     });
